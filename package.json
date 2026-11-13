@@ -1,0 +1,15 @@
+{
+  "name": "joust-kidding",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:server": "npm --workspace=@game/server run dev",
+    "dev:client": "npm --workspace=@game/client run dev",
+    "dev": "npm run dev:server & npm run dev:client",
+    "test": "npm --workspace=@game/shared run test",
+    "build": "npm --workspace=@game/shared run build && npm --workspace=@game/server run build && npm --workspace=@game/client run build"
+  }
+}

@@ -1,0 +1,580 @@
+import {
+  ACTIONS,
+  Combatant,
+  Direction,
+  getDirectionTowards,
+  getNeighbor,
+  QueuedAction,
+  RoundResolutionResult,
+  ServerMessage,
+} from '@game/shared';
+import * as THREE from 'three';
+import { NetworkManager } from './network.js';
+import { BoardRenderer } from './renderer/board.js';
+import { CharacterMesh } from './renderer/character.js';
+import { EffectsManager } from './renderer/effects.js';
+import { GameScene } from './renderer/scene.js';
+import { HudManager } from './ui/hud.js';
+
+class GameApp {
+  private scene: GameScene;
+  private board: BoardRenderer;
+  private effects: EffectsManager;
+  private hud: HudManager;
+  private network: NetworkManager;
+
+  private characters: Map<string, CharacterMesh> = new Map();
+  private myPlayerId: string | null = null;
+
+  private selectedAction = 'step';
+  private selectedDirection: Direction = 'STAY';
+  private isResolvingPhase = false;
+  private currentPhase = 'waiting';
+  private combatantCount = 1;
+
+  // Continuous smooth timer tracking
+  private phaseStartTime = performance.now();
+  private phaseDurationMs = 3000;
+
+  private raycaster = new THREE.Raycaster();
+  private mouse = new THREE.Vector2();
+
+  // Gamepad button debounce
+  private lastGamepadButtons: boolean[] = [];
+
+  constructor() {
+    this.scene = new GameScene('canvas-container');
+    this.board = new BoardRenderer(this.scene.scene, 7, 7);
+    this.effects = new EffectsManager(this.scene.scene);
+
+    this.hud = new HudManager({
+      onActionSelect: (actionId) => {
+        if (this.isResolvingPhase) return;
+        this.selectedAction = actionId;
+        const effectiveDir = this.getEffectiveDirection();
+        if (effectiveDir !== 'STAY') {
+          this.hud.setDirection(effectiveDir);
+        }
+        this.updateTargetHighlight();
+        this.autoCommitAction();
+      },
+      onDirectionSelect: (dir) => {
+        if (this.isResolvingPhase) return;
+        this.selectedDirection = dir;
+        this.updateTargetHighlight();
+        this.autoCommitAction();
+      },
+      onCancel: () => {
+        if (this.isResolvingPhase) return;
+        this.selectedDirection = 'STAY';
+        this.selectedAction = 'step';
+        this.board.clearHighlight('player');
+        this.board.clearTargetTelegraph();
+        const myChar = this.myPlayerId ? this.characters.get(this.myPlayerId) : null;
+        if (myChar) myChar.clearPlanningIntent();
+        this.hud.resetSelection();
+        this.hud.setCommitted(false);
+        this.autoCommitAction();
+      },
+      onAddBot: (isDummy?: boolean) => {
+        this.network.send({ type: 'add_bot', isDummy: isDummy ?? false });
+      },
+      onRestart: () => {
+        this.isResolvingPhase = false;
+        this.board.clearAllHighlights();
+        this.board.clearTargetTelegraph();
+        for (const char of this.characters.values()) {
+          char.clearPlanningIntent();
+        }
+        this.selectedAction = 'step';
+        this.selectedDirection = 'STAY';
+        this.hud.resetSelection();
+        this.hud.setCommitted(false);
+        this.network.send({ type: 'start_round' });
+      },
+    });
+
+    // Detect server host dynamically
+    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsHost = window.location.hostname || 'localhost';
+    const wsUrl = `${wsProto}//${wsHost}:3001`;
+
+    this.network = new NetworkManager(wsUrl, this.handleServerMessage.bind(this));
+
+    // Mouse interaction with 3D board
+    window.addEventListener('mousemove', this.onMouseMove.bind(this));
+    window.addEventListener('click', this.onMouseClick.bind(this));
+
+    // Render loop
+    this.animate();
+  }
+
+  private handleServerMessage(msg: ServerMessage) {
+    if (msg.type === 'state_sync') {
+      this.currentPhase = msg.state.phase;
+      this.combatantCount = Object.keys(msg.state.combatants).length;
+      this.isResolvingPhase = msg.state.phase === 'resolution';
+      this.syncCombatants(msg.state.combatants);
+      this.hud.updatePhase(
+        msg.state.phase,
+        msg.state.phaseTimeRemaining,
+        msg.state.turnNumber,
+        this.combatantCount
+      );
+      this.hud.updateCombatants(msg.state.combatants, this.myPlayerId);
+
+      // Re-anchor smooth timer if drift is significant
+      const now = performance.now();
+      const currentRemaining = Math.max(0, (this.phaseDurationMs - (now - this.phaseStartTime)) / 1000);
+      if (Math.abs(currentRemaining - msg.state.phaseTimeRemaining) > 0.8) {
+        this.phaseDurationMs = Math.max(1000, msg.state.phaseTimeRemaining * 1000);
+        this.phaseStartTime = now;
+      }
+    } else if (msg.type === 'welcome') {
+      this.myPlayerId = msg.playerId;
+      for (const [id, char] of this.characters.entries()) {
+        char.setIsSelf(id === this.myPlayerId);
+      }
+    } else if (msg.type === 'phase_change') {
+      this.currentPhase = msg.phase;
+      this.phaseStartTime = performance.now();
+      this.phaseDurationMs = msg.durationSeconds * 1000;
+
+      if (msg.phase === 'planning') {
+        this.isResolvingPhase = false;
+        this.board.clearAllHighlights();
+        this.board.clearTargetTelegraph();
+        for (const char of this.characters.values()) {
+          char.clearPlanningIntent();
+        }
+        this.selectedAction = 'step';
+        this.selectedDirection = 'STAY';
+        this.hud.resetSelection();
+        this.hud.setCommitted(false);
+        this.updateTargetHighlight();
+        this.hud.logTicker(`--- Turn ${msg.turnNumber} Planning Started ---`);
+      } else if (msg.phase === 'resolution') {
+        this.isResolvingPhase = true;
+        this.board.clearTargetTelegraph();
+        for (const char of this.characters.values()) {
+          char.clearPlanningIntent();
+        }
+      }
+    } else if (msg.type === 'resolution_results') {
+      this.playResolutionSequence(msg.results);
+    } else if (msg.type === 'player_joined') {
+      this.hud.logTicker(`${msg.name} entered the arena.`);
+      if (!this.myPlayerId && msg.playerId.startsWith('player_')) {
+        this.myPlayerId = msg.playerId;
+      }
+    }
+  }
+
+  private syncCombatants(combatants: Record<string, Combatant>) {
+    if (!this.myPlayerId) {
+      const firstHuman = Object.values(combatants).find((c) => !c.isBot);
+      if (firstHuman) {
+        this.myPlayerId = firstHuman.id;
+      }
+    }
+
+    for (const c of Object.values(combatants)) {
+      let charMesh = this.characters.get(c.id);
+      const isSelf = c.id === this.myPlayerId;
+      if (!charMesh) {
+        charMesh = new CharacterMesh(this.scene.scene, c, isSelf);
+        this.characters.set(c.id, charMesh);
+      } else {
+        const wasDead = !charMesh.combatant.isAlive;
+        charMesh.combatant = c;
+        charMesh.setIsSelf(isSelf);
+        if (c.isAlive) {
+          if (wasDead) {
+            charMesh.resetAlive(c);
+          } else {
+            charMesh.updateHealth(c.health, c.maxHealth);
+            if (!this.isResolvingPhase) {
+              // Ensure position and facing match server if drifted or reset
+              if (
+                charMesh.group.position.x !== c.position.x ||
+                charMesh.group.position.z !== c.position.y
+              ) {
+                charMesh.group.position.set(c.position.x, 0, c.position.y);
+                charMesh.updateFacing(c.facing);
+              }
+            }
+          }
+        } else {
+          charMesh.updateHealth(c.health, c.maxHealth);
+          charMesh.animateDefeat();
+        }
+      }
+    }
+
+    for (const [id, charMesh] of this.characters.entries()) {
+      if (!combatants[id]) {
+        this.scene.scene.remove(charMesh.group);
+        this.characters.delete(id);
+      }
+    }
+
+    if (!this.isResolvingPhase) {
+      this.updateTargetHighlight();
+    }
+  }
+
+  private async playResolutionSequence(results: RoundResolutionResult) {
+    for (const event of results.events) {
+      this.hud.logTicker(event.message);
+
+      const actorMesh = event.actorId ? this.characters.get(event.actorId) : null;
+      const targetMesh = event.targetId ? this.characters.get(event.targetId) : null;
+
+      // 1. Step Movement
+      if (event.type === 'step_move' && actorMesh && event.toPosition) {
+        actorMesh.showCombatNotification('🚶 Step', 'action', 800);
+        this.board.setHighlight(event.toPosition.x, event.toPosition.y, 0x3b82f6, 'combat');
+        await actorMesh.animateStep(event.toPosition, 260);
+        this.board.clearHighlight('combat');
+      } 
+      // 2. Mutual Bounce / Sumo Push
+      else if (event.type === 'mutual_bounce') {
+        if (actorMesh) {
+          actorMesh.showCombatNotification('🌀 BOUNCE', 'whiff', 900);
+          actorMesh.animateBounce();
+        }
+        if (targetMesh) {
+          targetMesh.showCombatNotification('🌀 BOUNCE', 'whiff', 900);
+          targetMesh.animateBounce();
+        }
+        await new Promise((r) => setTimeout(r, 220));
+      } else if (event.type === 'sumo_push') {
+        if (actorMesh) {
+          actorMesh.showCombatNotification('💥 PUSH!', 'action', 900);
+          actorMesh.animateStrike();
+        }
+        if (targetMesh) {
+          targetMesh.showCombatNotification('💫 PUSHED!', 'whiff', 900);
+          targetMesh.animateBounce();
+        }
+        await new Promise((r) => setTimeout(r, 240));
+      } 
+      // 3. Block Guard
+      else if (event.type === 'block_guard' && actorMesh) {
+        actorMesh.showCombatNotification('🛡️ Shield Guard', 'blocked', 1200);
+        if (event.toPosition) {
+          this.board.setHighlight(event.toPosition.x, event.toPosition.y, 0x06b6d4, 'combat');
+        }
+        await actorMesh.animateBlock();
+      } 
+      // 4. Strike Blocked
+      else if (event.type === 'strike_blocked' && actorMesh) {
+        actorMesh.showCombatNotification('⚔️ Strike Blocked!', 'action', 1200);
+        if (event.toPosition) {
+          this.board.setHighlight(event.toPosition.x, event.toPosition.y, 0x06b6d4, 'combat');
+        }
+        if (targetMesh) {
+          targetMesh.showCombatNotification('🛡️ BLOCKED! ✨ Advantage', 'blocked', 1400);
+          targetMesh.animateBlock();
+        }
+        const isFast = event.damage !== undefined ? event.damage < 25 : false;
+        await actorMesh.animateStrike(isFast, () => {
+          if (event.toPosition) {
+            this.effects.spawnHitSparks(event.toPosition.x, event.toPosition.y);
+            this.effects.spawnCombatBadge(event.toPosition.x, event.toPosition.y, 'BLOCKED');
+          }
+        });
+        await new Promise((r) => setTimeout(r, 260));
+        this.board.clearHighlight('combat');
+      } 
+      // 5. Strike Clash
+      else if (event.type === 'strike_clash') {
+        if (actorMesh) {
+          actorMesh.showCombatNotification('⚔️ CLASH! (0 DMG)', 'clash', 1300);
+        }
+        if (targetMesh) {
+          targetMesh.showCombatNotification('⚔️ CLASH! (0 DMG)', 'clash', 1300);
+        }
+        if (event.toPosition) {
+          this.board.setHighlight(event.toPosition.x, event.toPosition.y, 0xa855f7, 'combat');
+        }
+        const animA = actorMesh?.animateFastStrike(() => {
+          if (event.toPosition) {
+            this.effects.spawnHitSparks(event.toPosition.x, event.toPosition.y);
+            this.effects.spawnCombatBadge(event.toPosition.x, event.toPosition.y, 'CLASH');
+          }
+        });
+        const animB = targetMesh?.animateFastStrike();
+        await Promise.all([animA, animB]);
+        if (actorMesh) actorMesh.animateBounce();
+        if (targetMesh) targetMesh.animateBounce();
+        await new Promise((r) => setTimeout(r, 280));
+        this.board.clearHighlight('combat');
+      } 
+      // 6. Strike Disrupted
+      else if (event.type === 'strike_disrupted' && actorMesh) {
+        actorMesh.showCombatNotification('⚠️ DISRUPTED!', 'disrupted', 1400);
+        await actorMesh.animateBounce();
+      } 
+      // 7. Strike Hit
+      else if (event.type === 'strike_hit' && actorMesh) {
+        const isFast = event.damage !== undefined && event.damage < 25;
+        const strikeTitle = isFast ? '⚡ Fast Strike (0.15s wind-up)' : '💥 Heavy Strike (0.35s wind-up)';
+        actorMesh.showCombatNotification(strikeTitle, 'action', 1200);
+
+        if (event.toPosition) {
+          this.board.setHighlight(event.toPosition.x, event.toPosition.y, 0xef4444, 'combat');
+        }
+
+        // Two-stage strike: sparks, badges, and damage impact fire right at the execute frame!
+        await actorMesh.animateStrike(isFast, () => {
+          if (event.toPosition && event.damage) {
+            this.effects.spawnHitSparks(event.toPosition.x, event.toPosition.y);
+            this.effects.spawnDamageText(event.toPosition.x, event.toPosition.y, event.damage);
+            this.effects.spawnCombatBadge(event.toPosition.x, event.toPosition.y, 'HIT');
+          }
+          if (targetMesh) {
+            targetMesh.showCombatNotification(`💥 HIT -${event.damage} HP`, 'hit', 1300);
+            targetMesh.animateBounce();
+          }
+          if (targetMesh && event.targetId && results.updatedCombatants[event.targetId]) {
+            const updatedTarget = results.updatedCombatants[event.targetId];
+            targetMesh.updateHealth(updatedTarget.health, updatedTarget.maxHealth);
+          }
+          this.hud.updateCombatants(results.updatedCombatants, this.myPlayerId);
+        });
+
+        await new Promise((r) => setTimeout(r, 260));
+        this.board.clearHighlight('combat');
+      } 
+      // 8. Whiffs
+      else if (event.type === 'strike_miss' && actorMesh) {
+        actorMesh.showCombatNotification('💨 WHIFF (Staggered)', 'whiff', 1100);
+        if (event.toPosition) {
+          this.board.setHighlight(event.toPosition.x, event.toPosition.y, 0x64748b, 'combat');
+          this.effects.spawnCombatBadge(event.toPosition.x, event.toPosition.y, 'WHIFF');
+        }
+        await actorMesh.animateFastStrike();
+        await new Promise((r) => setTimeout(r, 180));
+        this.board.clearHighlight('combat');
+      } else if (event.type === 'block_whiff' && actorMesh) {
+        actorMesh.showCombatNotification('💨 WHIFF (Staggered)', 'whiff', 1200);
+        await actorMesh.animateBounce();
+      } else if (event.type === 'combatant_defeat' && targetMesh) {
+        targetMesh.showCombatNotification('💀 DEFEATED', 'hit', 2000);
+        targetMesh.animateDefeat();
+      }
+    }
+
+    if (results.winnerId) {
+      const winner = results.updatedCombatants[results.winnerId];
+      this.hud.logTicker(`🏆 ${winner.name} is the Victor!`);
+    }
+  }
+
+  private getEffectiveDirection(): Direction {
+    if (!this.myPlayerId) return this.selectedDirection;
+    const myChar = this.characters.get(this.myPlayerId);
+    const facing = (myChar?.combatant.facing && myChar.combatant.facing !== 'STAY')
+      ? myChar.combatant.facing
+      : 'E';
+
+    // If it's a directional combat action (not step) and direction is STAY, read the facing direction
+    if (this.selectedAction !== 'step' && this.selectedDirection === 'STAY') {
+      return facing;
+    }
+    return this.selectedDirection;
+  }
+
+  private updateTargetHighlight() {
+    if (!this.myPlayerId) return;
+    const myChar = this.characters.get(this.myPlayerId);
+    if (!myChar || !myChar.combatant.isAlive) {
+      this.board.clearHighlight('player');
+      this.board.clearTargetTelegraph();
+      return;
+    }
+
+    const effectiveDir = this.getEffectiveDirection();
+
+    if (effectiveDir === 'STAY') {
+      this.board.clearHighlight('player');
+      this.board.clearTargetTelegraph();
+      myChar.clearPlanningIntent();
+      return;
+    }
+
+    const targetPos = getNeighbor(myChar.combatant.position, effectiveDir);
+    const actionDef = ACTIONS[this.selectedAction] || ACTIONS['step'];
+    const windUp = actionDef.windUpTime ?? 0.15;
+
+    // 1. Telegraph directly on Character (Wind-Up Ready Stance & Overhead Billboard)
+    myChar.setPlanningIntent(this.selectedAction, effectiveDir, windUp);
+
+    // 2. Telegraph directly on Board (Target Reticle & Directional Trajectory Arrow)
+    this.board.setTargetTelegraph(
+      myChar.combatant.position.x,
+      myChar.combatant.position.y,
+      targetPos.x,
+      targetPos.y,
+      this.selectedAction,
+      effectiveDir,
+      windUp
+    );
+
+    // Color code per action for ground square fallback
+    let color = 0x3b82f6; // Blue for Step
+    if (this.selectedAction === 'strike_fast') color = 0xf59e0b; // Amber for Fast
+    else if (this.selectedAction === 'strike_heavy') color = 0xef4444; // Red for Heavy
+    else if (this.selectedAction === 'block') color = 0x06b6d4; // Cyan for Block
+
+    this.board.setHighlight(targetPos.x, targetPos.y, color, 'player');
+    myChar.updateFacing(effectiveDir);
+  }
+
+  private autoCommitAction() {
+    if (!this.myPlayerId || this.isResolvingPhase) return;
+    const effectiveDir = this.getEffectiveDirection();
+
+    const action: QueuedAction = {
+      combatantId: this.myPlayerId,
+      actionId: this.selectedAction,
+      direction: effectiveDir,
+    };
+    this.network.send({ type: 'lock_in', action });
+
+    let actionName = 'STEP';
+    if (this.selectedAction === 'strike_fast') actionName = 'FAST STRIKE';
+    else if (this.selectedAction === 'strike_heavy') actionName = 'HEAVY STRIKE';
+    else if (this.selectedAction === 'block') actionName = 'BLOCK';
+
+    const dirName = effectiveDir === 'STAY' ? 'STAY' : effectiveDir;
+    this.hud.setCommitted(true, `${actionName} → ${dirName}`);
+  }
+
+  private onMouseMove(event: MouseEvent) {
+    this.mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+    this.mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+  }
+
+  private onMouseClick(event: MouseEvent) {
+    if (!this.myPlayerId || this.isResolvingPhase) return;
+    if ((event.target as HTMLElement).closest('.interactive')) return;
+
+    this.raycaster.setFromCamera(this.mouse, this.scene.camera);
+    const intersects = this.raycaster.intersectObjects(this.board.group.children);
+
+    if (intersects.length > 0) {
+      const hitTile = intersects[0].point;
+      const tx = Math.round(hitTile.x);
+      const ty = Math.round(hitTile.z);
+
+      const myChar = this.characters.get(this.myPlayerId);
+      if (myChar && myChar.combatant.isAlive) {
+        // Use getDirectionTowards so clicking on enemies/tiles in that direction cleanly aims & commits!
+        const dir = getDirectionTowards(myChar.combatant.position, { x: tx, y: ty });
+        if (dir !== 'STAY') {
+          this.selectedDirection = dir;
+          this.hud.setDirection(dir);
+          this.updateTargetHighlight();
+          this.autoCommitAction();
+        }
+      }
+    }
+  }
+
+  // Web Gamepad Support
+  private pollGamepad() {
+    const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
+    if (!gamepads || gamepads.length === 0) return;
+    const gp = gamepads[0];
+    if (!gp || !gp.connected) return;
+
+    // D-Pad / Left Stick Direction
+    const deadzone = 0.45;
+    let dir: Direction | null = null;
+    if (gp.axes[1] < -deadzone || gp.buttons[12]?.pressed) dir = 'N';
+    else if (gp.axes[1] > deadzone || gp.buttons[13]?.pressed) dir = 'S';
+    else if (gp.axes[0] < -deadzone || gp.buttons[14]?.pressed) dir = 'W';
+    else if (gp.axes[0] > deadzone || gp.buttons[15]?.pressed) dir = 'E';
+
+    if (dir && dir !== this.selectedDirection && !this.isResolvingPhase) {
+      this.selectedDirection = dir;
+      this.hud.setDirection(dir);
+      this.updateTargetHighlight();
+      this.autoCommitAction();
+    }
+
+    // Face Buttons (debounced)
+    // Button 2 (X / West): Fast Strike
+    if (gp.buttons[2]?.pressed && !this.lastGamepadButtons[2] && !this.isResolvingPhase) {
+      this.selectedAction = 'strike_fast';
+      this.hud.setAction('strike_fast');
+      const effectiveDir = this.getEffectiveDirection();
+      if (effectiveDir !== 'STAY') this.hud.setDirection(effectiveDir);
+      this.updateTargetHighlight();
+      this.autoCommitAction();
+    }
+    // Button 3 (Y / North): Heavy Strike
+    if (gp.buttons[3]?.pressed && !this.lastGamepadButtons[3] && !this.isResolvingPhase) {
+      this.selectedAction = 'strike_heavy';
+      this.hud.setAction('strike_heavy');
+      const effectiveDir = this.getEffectiveDirection();
+      if (effectiveDir !== 'STAY') this.hud.setDirection(effectiveDir);
+      this.updateTargetHighlight();
+      this.autoCommitAction();
+    }
+    // Button 1 (B / East): Block
+    if (gp.buttons[1]?.pressed && !this.lastGamepadButtons[1] && !this.isResolvingPhase) {
+      this.selectedAction = 'block';
+      this.hud.setAction('block');
+      const effectiveDir = this.getEffectiveDirection();
+      if (effectiveDir !== 'STAY') this.hud.setDirection(effectiveDir);
+      this.updateTargetHighlight();
+      this.autoCommitAction();
+    }
+    // Button 0 (A / South): Cancel
+    if (gp.buttons[0]?.pressed && !this.lastGamepadButtons[0] && !this.isResolvingPhase) {
+      this.selectedDirection = 'STAY';
+      this.selectedAction = 'step';
+      this.hud.resetSelection();
+      this.board.clearHighlight('player');
+      this.board.clearTargetTelegraph();
+      const myChar = this.myPlayerId ? this.characters.get(this.myPlayerId) : null;
+      if (myChar) myChar.clearPlanningIntent();
+      this.autoCommitAction();
+    }
+
+    this.lastGamepadButtons = gp.buttons.map((b) => b.pressed);
+  }
+
+  private animate() {
+    requestAnimationFrame(this.animate.bind(this));
+    this.pollGamepad();
+
+    const now = performance.now();
+
+    // Smooth continuous 60fps timer update
+    if (this.currentPhase === 'waiting') {
+      this.hud.updateSmoothTimer(1, 0);
+    } else {
+      const elapsed = now - this.phaseStartTime;
+      const remaining = Math.max(0, this.phaseDurationMs - elapsed);
+      const ratio = this.phaseDurationMs > 0 ? remaining / this.phaseDurationMs : 0;
+      this.hud.updateSmoothTimer(ratio, remaining / 1000);
+    }
+
+    // Update board floor reticle pulse
+    this.board.update(now);
+
+    for (const char of this.characters.values()) {
+      char.update(this.scene.camera);
+    }
+    this.scene.render();
+  }
+}
+
+// Start application when DOM loaded
+window.addEventListener('DOMContentLoaded', () => {
+  new GameApp();
+});
