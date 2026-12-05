@@ -7,6 +7,7 @@ import {
   QueuedAction,
   RoundResolutionResult,
   ServerMessage,
+  STEP_ACTION,
 } from '@game/shared';
 import * as THREE from 'three';
 import { NetworkManager } from './network.js';
@@ -339,8 +340,10 @@ class GameApp {
             targetMesh.showCombatNotification(`💥 HIT -${event.damage} HP`, 'hit', 1300);
             void targetMesh.animateBounce();
           }
-          if (targetMesh && event.targetId && results.updatedCombatants[event.targetId]) {
-            const updatedTarget = results.updatedCombatants[event.targetId];
+          const updatedTarget = event.targetId
+            ? results.updatedCombatants[event.targetId]
+            : undefined;
+          if (targetMesh && updatedTarget) {
             targetMesh.updateHealth(updatedTarget.health, updatedTarget.maxHealth);
           }
           this.hud.updateCombatants(results.updatedCombatants, this.myPlayerId);
@@ -368,8 +371,8 @@ class GameApp {
       }
     }
 
-    if (results.winnerId) {
-      const winner = results.updatedCombatants[results.winnerId];
+    const winner = results.winnerId ? results.updatedCombatants[results.winnerId] : undefined;
+    if (winner) {
       this.hud.logTicker(`🏆 ${winner.name} is the Victor!`);
     }
   }
@@ -407,8 +410,8 @@ class GameApp {
     }
 
     const targetPos = getNeighbor(myChar.combatant.position, effectiveDir);
-    const actionDef = ACTIONS[this.selectedAction] || ACTIONS['step'];
-    const windUp = actionDef.windUpTime ?? 0.15;
+    const actionDef = ACTIONS[this.selectedAction] ?? STEP_ACTION;
+    const windUp = actionDef.windUpTime;
 
     // 1. Telegraph directly on Character (Wind-Up Ready Stance & Overhead Billboard)
     myChar.setPlanningIntent(this.selectedAction, effectiveDir, windUp);
@@ -466,8 +469,9 @@ class GameApp {
     this.raycaster.setFromCamera(this.mouse, this.scene.camera);
     const intersects = this.raycaster.intersectObjects(this.board.group.children);
 
-    if (intersects.length > 0) {
-      const hitTile = intersects[0].point;
+    const [firstHit] = intersects;
+    if (firstHit) {
+      const hitTile = firstHit.point;
       const tx = Math.round(hitTile.x);
       const ty = Math.round(hitTile.z);
 
@@ -487,18 +491,19 @@ class GameApp {
 
   // Web Gamepad Support
   private pollGamepad() {
-    const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
-    if (!gamepads || gamepads.length === 0) return;
-    const gp = gamepads[0];
+    // Feature check: the Gamepad API is absent in some browsers and insecure (http) contexts.
+    if (!('getGamepads' in navigator)) return;
+    const [gp] = navigator.getGamepads();
     if (!gp || !gp.connected) return;
 
     // D-Pad / Left Stick Direction
     const deadzone = 0.45;
+    const [axisX = 0, axisY = 0] = gp.axes;
     let dir: Direction | null = null;
-    if (gp.axes[1] < -deadzone || gp.buttons[12]?.pressed) dir = 'N';
-    else if (gp.axes[1] > deadzone || gp.buttons[13]?.pressed) dir = 'S';
-    else if (gp.axes[0] < -deadzone || gp.buttons[14]?.pressed) dir = 'W';
-    else if (gp.axes[0] > deadzone || gp.buttons[15]?.pressed) dir = 'E';
+    if (axisY < -deadzone || gp.buttons[12]?.pressed) dir = 'N';
+    else if (axisY > deadzone || gp.buttons[13]?.pressed) dir = 'S';
+    else if (axisX < -deadzone || gp.buttons[14]?.pressed) dir = 'W';
+    else if (axisX > deadzone || gp.buttons[15]?.pressed) dir = 'E';
 
     if (dir && dir !== this.selectedDirection && !this.isResolvingPhase) {
       this.selectedDirection = dir;

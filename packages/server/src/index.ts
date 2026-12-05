@@ -38,17 +38,23 @@ wss.on('connection', (ws: WebSocket) => {
     try {
       const msg: ClientMessage = JSON.parse(data.toString());
 
-      if (msg.type === 'join') {
-        myPlayerId = defaultRoom.addPlayer(ws, msg.playerName);
-        ws.send(JSON.stringify({ type: 'welcome', playerId: myPlayerId }));
-      } else if (msg.type === 'lock_in') {
-        if (myPlayerId) {
-          defaultRoom.handleLockIn(myPlayerId, msg.action);
-        }
-      } else if (msg.type === 'add_bot') {
-        defaultRoom.addBot(msg.isDummy ?? false);
-      } else if (msg.type === 'start_round') {
-        defaultRoom.startRound();
+      // msg is untrusted JSON: an unknown `type` matches no case and is ignored.
+      switch (msg.type) {
+        case 'join':
+          myPlayerId = defaultRoom.addPlayer(ws, msg.playerName);
+          ws.send(JSON.stringify({ type: 'welcome', playerId: myPlayerId }));
+          break;
+        case 'lock_in':
+          if (myPlayerId) {
+            defaultRoom.handleLockIn(myPlayerId, msg.action);
+          }
+          break;
+        case 'add_bot':
+          defaultRoom.addBot(msg.isDummy ?? false);
+          break;
+        case 'start_round':
+          defaultRoom.startRound();
+          break;
       }
     } catch (err) {
       console.error('Failed to parse client message:', err);

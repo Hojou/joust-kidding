@@ -188,9 +188,7 @@ export class GameRoom {
       { pos: { x: 3, y: 5 }, facing: 'N' },
     ];
 
-    const ids = Object.keys(this.combatants);
-    for (let i = 0; i < ids.length; i++) {
-      const c = this.combatants[ids[i]];
+    for (const [i, c] of Object.values(this.combatants).entries()) {
       c.health = c.maxHealth;
       c.isAlive = true;
       c.hasAdvantage = false;

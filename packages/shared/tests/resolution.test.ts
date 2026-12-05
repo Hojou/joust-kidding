@@ -37,8 +37,8 @@ describe('Resolution Pipeline', () => {
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
     // Both should bounce back to original positions
-    expect(result.updatedCombatants.p1.position).toEqual({ x: 2, y: 3 });
-    expect(result.updatedCombatants.p2.position).toEqual({ x: 4, y: 3 });
+    expect(result.updatedCombatants.p1?.position).toEqual({ x: 2, y: 3 });
+    expect(result.updatedCombatants.p2?.position).toEqual({ x: 4, y: 3 });
     expect(result.events.some((e) => e.type === 'mutual_bounce')).toBe(true);
   });
 
@@ -53,8 +53,8 @@ describe('Resolution Pipeline', () => {
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
     // Heavy warrior A wins tile (3, 3), warrior B is bounced back to (4, 3)
-    expect(result.updatedCombatants.p1.position).toEqual({ x: 3, y: 3 });
-    expect(result.updatedCombatants.p2.position).toEqual({ x: 4, y: 3 });
+    expect(result.updatedCombatants.p1?.position).toEqual({ x: 3, y: 3 });
+    expect(result.updatedCombatants.p2?.position).toEqual({ x: 4, y: 3 });
     expect(result.events.some((e) => e.type === 'sumo_push')).toBe(true);
   });
 
@@ -71,7 +71,7 @@ describe('Resolution Pipeline', () => {
 
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
-    expect(result.updatedCombatants.p2.health).toBe(65);
+    expect(result.updatedCombatants.p2?.health).toBe(65);
     expect(result.events.some((e) => e.type === 'strike_hit')).toBe(true);
   });
 
@@ -88,8 +88,8 @@ describe('Resolution Pipeline', () => {
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
     // B took 0 damage and dodged to (5, 3)
-    expect(result.updatedCombatants.p2.health).toBe(100);
-    expect(result.updatedCombatants.p2.position).toEqual({ x: 5, y: 3 });
+    expect(result.updatedCombatants.p2?.health).toBe(100);
+    expect(result.updatedCombatants.p2?.position).toEqual({ x: 5, y: 3 });
     expect(result.events.some((e) => e.type === 'strike_miss')).toBe(true);
   });
 
@@ -107,10 +107,10 @@ describe('Resolution Pipeline', () => {
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
     // p1 lands first and interrupts p2
-    expect(result.updatedCombatants.p2.health).toBe(85); // 100 - 15
-    expect(result.updatedCombatants.p1.health).toBe(100); // 0 damage received
+    expect(result.updatedCombatants.p2?.health).toBe(85); // 100 - 15
+    expect(result.updatedCombatants.p1?.health).toBe(100); // 0 damage received
     expect(result.events.some((e) => e.badge === 'DISRUPTED')).toBe(true);
-    expect(result.updatedCombatants.p2.isStaggered).toBe(true);
+    expect(result.updatedCombatants.p2?.isStaggered).toBe(true);
   });
 
   it('blocks an incoming frontal attack and awards Advantage to defender', () => {
@@ -127,8 +127,8 @@ describe('Resolution Pipeline', () => {
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
     // B took 0 damage and gained Advantage
-    expect(result.updatedCombatants.p2.health).toBe(100);
-    expect(result.updatedCombatants.p2.hasAdvantage).toBe(true);
+    expect(result.updatedCombatants.p2?.health).toBe(100);
+    expect(result.updatedCombatants.p2?.hasAdvantage).toBe(true);
     expect(result.events.some((e) => e.badge === 'BLOCKED')).toBe(true);
   });
 
@@ -146,7 +146,7 @@ describe('Resolution Pipeline', () => {
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
     // Flank attack penetrates guard!
-    expect(result.updatedCombatants.p2.health).toBe(85);
+    expect(result.updatedCombatants.p2?.health).toBe(85);
     expect(result.events.some((e) => e.badge === 'HIT')).toBe(true);
   });
 
@@ -164,7 +164,7 @@ describe('Resolution Pipeline', () => {
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
     expect(result.events.some((e) => e.badge === 'WHIFF')).toBe(true);
-    expect(result.updatedCombatants.p2.isStaggered).toBe(true);
+    expect(result.updatedCombatants.p2?.isStaggered).toBe(true);
   });
 
   it('triggers a CLASH when two identical speed attacks meet', () => {
@@ -179,8 +179,8 @@ describe('Resolution Pipeline', () => {
 
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
-    expect(result.updatedCombatants.p1.health).toBe(100);
-    expect(result.updatedCombatants.p2.health).toBe(100);
+    expect(result.updatedCombatants.p1?.health).toBe(100);
+    expect(result.updatedCombatants.p2?.health).toBe(100);
     expect(result.events.some((e) => e.badge === 'CLASH')).toBe(true);
   });
 
@@ -200,8 +200,8 @@ describe('Resolution Pipeline', () => {
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
     // p2's block reads facing 'W', successfully blocking p1's frontal strike
-    expect(result.updatedCombatants.p2.health).toBe(100);
-    expect(result.updatedCombatants.p2.hasAdvantage).toBe(true);
+    expect(result.updatedCombatants.p2?.health).toBe(100);
+    expect(result.updatedCombatants.p2?.hasAdvantage).toBe(true);
     expect(result.events.some((e) => e.badge === 'BLOCKED')).toBe(true);
   });
 
@@ -220,7 +220,7 @@ describe('Resolution Pipeline', () => {
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
     // p1's attack reads facing 'E', striking (4, 3) where p2 is standing
-    expect(result.updatedCombatants.p2.health).toBe(85);
+    expect(result.updatedCombatants.p2?.health).toBe(85);
     expect(result.events.some((e) => e.badge === 'HIT')).toBe(true);
   });
 
@@ -232,7 +232,7 @@ describe('Resolution Pipeline', () => {
 
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
-    expect(result.updatedCombatants.p1.position).toEqual({ x: 2, y: 2 });
+    expect(result.updatedCombatants.p1?.position).toEqual({ x: 2, y: 2 });
     expect(result.winnerId).toBeUndefined();
     expect(result.events.some((e) => e.type === 'step_move')).toBe(true);
   });
@@ -245,7 +245,7 @@ describe('Resolution Pipeline', () => {
 
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
-    expect(result.updatedCombatants.p1.isStaggered).toBe(true);
+    expect(result.updatedCombatants.p1?.isStaggered).toBe(true);
     expect(result.events.some((e) => e.badge === 'WHIFF')).toBe(true);
   });
 
@@ -272,8 +272,8 @@ describe('Resolution Pipeline', () => {
 
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
-    expect(result.updatedCombatants.dummy_1.health).toBe(85);
-    expect(result.updatedCombatants.p1.hasAdvantage).toBe(true);
+    expect(result.updatedCombatants.dummy_1?.health).toBe(85);
+    expect(result.updatedCombatants.p1?.hasAdvantage).toBe(true);
     const hitEvent = result.events.find((e) => e.type === 'strike_hit');
     expect(hitEvent).toBeDefined();
     expect(hitEvent?.damage).toBe(15);
@@ -307,10 +307,7 @@ describe('Resolution Pipeline', () => {
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
     // Verify chronological order: block (0.10s) <= step (0.35s) <= strike_blocked (0.50s)
-    for (let i = 0; i < result.events.length - 1; i++) {
-      const current = result.events[i].speedTimestamp ?? 0;
-      const next = result.events[i + 1].speedTimestamp ?? 0;
-      expect(current).toBeLessThanOrEqual(next);
-    }
+    const timestamps = result.events.map((e) => e.speedTimestamp ?? 0);
+    expect(timestamps).toEqual([...timestamps].sort((a, b) => a - b));
   });
 });
