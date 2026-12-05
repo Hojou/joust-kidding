@@ -1,4 +1,4 @@
-import { ACTIONS } from '../config/actions.js';
+import { ACTIONS, FAST_STRIKE_ACTION, STEP_ACTION } from '../config/actions.js';
 import {
   Combatant,
   Direction,
@@ -8,6 +8,7 @@ import {
   RoundResolutionResult,
 } from '../types.js';
 import { getNeighbor, isEqual, isWithinBounds } from './grid.js';
+import { requireEntry } from './lookup.js';
 
 interface ScheduledAction {
   actorId: string;
@@ -32,9 +33,9 @@ export function resolveTurn(
     JSON.stringify(combatants)
   );
 
-  const aliveIds = Object.keys(updatedCombatants).filter(
-    (id) => updatedCombatants[id].isAlive
-  );
+  const combatantOf = (id: string) => requireEntry(updatedCombatants, id, 'combatant');
+
+  const aliveIds = Object.keys(updatedCombatants).filter((id) => combatantOf(id).isAlive);
 
   // Status flags to carry into the NEXT turn
   const nextAdvantage: Record<string, boolean> = {};
@@ -46,18 +47,21 @@ export function resolveTurn(
   // 1. Prepare scheduled actions and calculate effective speeds
   const scheduledMap: Record<string, ScheduledAction> = {};
   const originPositions: Record<string, Position> = {};
+  // Filled for every alive combatant in step 1; intended positions in step 2.
+  const scheduledOf = (id: string) => requireEntry(scheduledMap, id, 'scheduled action');
+  const originOf = (id: string) => requireEntry(originPositions, id, 'origin position');
 
   for (const id of aliveIds) {
-    const combatant = updatedCombatants[id];
+    const combatant = combatantOf(id);
     originPositions[id] = { ...combatant.position };
 
-    const action = actions[id] || {
+    const action = actions[id] ?? {
       combatantId: id,
       actionId: 'step',
       direction: 'STAY',
     };
 
-    const actionDef = ACTIONS[action.actionId] || ACTIONS['step'];
+    const actionDef = ACTIONS[action.actionId] ?? STEP_ACTION;
 
     // Update facing if non-STAY direction given
     let dir: Direction;
@@ -68,11 +72,11 @@ export function resolveTurn(
       dir = 'STAY';
     } else {
       // Directional actions (block, strike_fast, strike_heavy) read the facing direction
-      dir = combatant.facing && combatant.facing !== 'STAY' ? combatant.facing : 'E';
+      dir = combatant.facing !== 'STAY' ? combatant.facing : 'E';
     }
 
     // Calculate effective speed based on Advantage and Stagger
-    let speed = actionDef.baseSpeed ?? 0.35;
+    let speed = actionDef.baseSpeed;
     if (combatant.hasAdvantage) {
       speed -= 0.10;
     }
@@ -101,9 +105,10 @@ export function resolveTurn(
 
   // 2. Pre-calculate movement destinations (step) at step speed (0.35s)
   const intendedPositions: Record<string, Position> = {};
+  const intendedOf = (id: string) => requireEntry(intendedPositions, id, 'intended position');
   for (const id of aliveIds) {
-    const scheduled = scheduledMap[id];
-    const combatant = updatedCombatants[id];
+    const scheduled = scheduledOf(id);
+    const combatant = combatantOf(id);
 
     if (scheduled.actionId === 'step' && scheduled.direction !== 'STAY') {
       const nextPos = getNeighbor(combatant.position, scheduled.direction);
@@ -114,8 +119,8 @@ export function resolveTurn(
           speedTimestamp: scheduled.effectiveSpeed,
           type: 'mutual_bounce',
           actorId: id,
-          fromPosition: originPositions[id],
-          toPosition: originPositions[id],
+          fromPosition: originOf(id),
+          toPosition: originOf(id),
           message: `${combatant.name} stepped into an arena wall and stayed put.`,
         });
       } else {
@@ -124,46 +129,44 @@ export function resolveTurn(
     } else {
       intendedPositions[id] = { ...combatant.position };
     }
-    scheduled.intendedMovePos = intendedPositions[id];
+    scheduled.intendedMovePos = intendedOf(id);
   }
 
   // Detect head-on swaps: Player A moves to B's origin while Player B moves to A's origin
-  for (let i = 0; i < aliveIds.length; i++) {
-    for (let j = i + 1; j < aliveIds.length; j++) {
-      const idA = aliveIds[i];
-      const idB = aliveIds[j];
-      const movesToB = isEqual(intendedPositions[idA], originPositions[idB]);
-      const movesToA = isEqual(intendedPositions[idB], originPositions[idA]);
+  for (const [i, idA] of aliveIds.entries()) {
+    for (const idB of aliveIds.slice(i + 1)) {
+      const movesToB = isEqual(intendedOf(idA), originOf(idB));
+      const movesToA = isEqual(intendedOf(idB), originOf(idA));
 
       if (movesToB && movesToA) {
-        const combatantA = updatedCombatants[idA];
-        const combatantB = updatedCombatants[idB];
+        const combatantA = combatantOf(idA);
+        const combatantB = combatantOf(idB);
 
         if (combatantA.pushPower > combatantB.pushPower) {
-          intendedPositions[idB] = originPositions[idB];
+          intendedPositions[idB] = originOf(idB);
           events.push({
             speedTimestamp: 0.35,
             type: 'sumo_push',
             actorId: idA,
             targetId: idB,
-            fromPosition: originPositions[idA],
-            toPosition: intendedPositions[idA],
+            fromPosition: originOf(idA),
+            toPosition: intendedOf(idA),
             message: `${combatantA.name} overpowered and pushed ${combatantB.name}!`,
           });
         } else if (combatantB.pushPower > combatantA.pushPower) {
-          intendedPositions[idA] = originPositions[idA];
+          intendedPositions[idA] = originOf(idA);
           events.push({
             speedTimestamp: 0.35,
             type: 'sumo_push',
             actorId: idB,
             targetId: idA,
-            fromPosition: originPositions[idB],
-            toPosition: intendedPositions[idB],
+            fromPosition: originOf(idB),
+            toPosition: intendedOf(idB),
             message: `${combatantB.name} overpowered and pushed ${combatantA.name}!`,
           });
         } else {
-          intendedPositions[idA] = originPositions[idA];
-          intendedPositions[idB] = originPositions[idB];
+          intendedPositions[idA] = originOf(idA);
+          intendedPositions[idB] = originOf(idB);
           events.push({
             speedTimestamp: 0.35,
             type: 'mutual_bounce',
@@ -179,50 +182,46 @@ export function resolveTurn(
   // Detect contested tiles: multiple combatants stepping into the exact same tile
   const tileClaimants: Record<string, string[]> = {};
   for (const id of aliveIds) {
-    const key = `${intendedPositions[id].x},${intendedPositions[id].y}`;
-    if (!tileClaimants[key]) tileClaimants[key] = [];
-    tileClaimants[key].push(id);
+    const key = `${intendedOf(id).x},${intendedOf(id).y}`;
+    (tileClaimants[key] ??= []).push(id);
   }
 
-  for (const key of Object.keys(tileClaimants)) {
-    const claimants = tileClaimants[key];
-    if (claimants.length > 1) {
-      claimants.sort(
-        (a, b) => updatedCombatants[b].pushPower - updatedCombatants[a].pushPower
-      );
-
-      const topPower = updatedCombatants[claimants[0]].pushPower;
-      const secondPower = updatedCombatants[claimants[1]].pushPower;
+  for (const [key, claimants] of Object.entries(tileClaimants)) {
+    claimants.sort((a, b) => combatantOf(b).pushPower - combatantOf(a).pushPower);
+    const [topId, runnerUpId] = claimants;
+    // A tile is only contested when at least two combatants claim it.
+    if (topId !== undefined && runnerUpId !== undefined) {
+      const topPower = combatantOf(topId).pushPower;
+      const secondPower = combatantOf(runnerUpId).pushPower;
 
       if (topPower > secondPower) {
-        const winnerId = claimants[0];
-        const winner = updatedCombatants[winnerId];
+        const winnerId = topId;
+        const winner = combatantOf(winnerId);
 
-        for (let i = 1; i < claimants.length; i++) {
-          const loserId = claimants[i];
-          const loser = updatedCombatants[loserId];
-          intendedPositions[loserId] = originPositions[loserId];
+        for (const loserId of claimants.slice(1)) {
+          const loser = combatantOf(loserId);
+          intendedPositions[loserId] = originOf(loserId);
 
           events.push({
             speedTimestamp: 0.35,
             type: 'sumo_push',
             actorId: winnerId,
             targetId: loserId,
-            fromPosition: originPositions[loserId],
-            toPosition: originPositions[loserId],
+            fromPosition: originOf(loserId),
+            toPosition: originOf(loserId),
             message: `${winner.name} (Power ${topPower}) pushed ${loser.name} (Power ${loser.pushPower}) out of tile (${key})!`,
           });
         }
       } else {
         for (const loserId of claimants) {
-          intendedPositions[loserId] = originPositions[loserId];
+          intendedPositions[loserId] = originOf(loserId);
         }
 
         events.push({
           speedTimestamp: 0.35,
           type: 'mutual_bounce',
-          actorId: claimants[0],
-          targetId: claimants[1],
+          actorId: topId,
+          targetId: runnerUpId,
           message: `Contest for tile (${key}) resulted in a tie! Contenders bounced back.`,
         });
       }
@@ -241,7 +240,7 @@ export function resolveTurn(
   // First activate blocks
   for (const item of scheduledList) {
     if (item.actionId === 'block') {
-      const combatant = updatedCombatants[item.actorId];
+      const combatant = combatantOf(item.actorId);
       activeGuards[item.actorId] = {
         guardedTile: item.targetPos,
         facing: item.direction,
@@ -262,10 +261,8 @@ export function resolveTurn(
 
   // Track clashes between identical speed attacks
   const clashingPairs: Set<string> = new Set();
-  for (let i = 0; i < attackActions.length; i++) {
-    for (let j = i + 1; j < attackActions.length; j++) {
-      const a = attackActions[i];
-      const b = attackActions[j];
+  for (const [i, a] of attackActions.entries()) {
+    for (const b of attackActions.slice(i + 1)) {
       if (Math.abs(a.effectiveSpeed - b.effectiveSpeed) < 0.001) {
         if (
           isEqual(a.targetPos, b.originPos) &&
@@ -280,7 +277,7 @@ export function resolveTurn(
             actorId: a.actorId,
             targetId: b.actorId,
             toPosition: a.targetPos,
-            message: `⚔️ CLASH! ${updatedCombatants[a.actorId].name} and ${updatedCombatants[b.actorId].name} both struck at the exact same instant (${a.effectiveSpeed.toFixed(2)}s)! Both parried with 0 damage.`,
+            message: `⚔️ CLASH! ${combatantOf(a.actorId).name} and ${combatantOf(b.actorId).name} both struck at the exact same instant (${a.effectiveSpeed.toFixed(2)}s)! Both parried with 0 damage.`,
           });
         }
       }
@@ -292,7 +289,7 @@ export function resolveTurn(
       continue; // Clashed already handled
     }
 
-    const combatant = updatedCombatants[item.actorId];
+    const combatant = combatantOf(item.actorId);
     if (!combatant.isAlive) continue;
 
     if (item.isDisrupted) {
@@ -307,7 +304,7 @@ export function resolveTurn(
       continue;
     }
 
-    const actionDef = ACTIONS[item.actionId] || ACTIONS['strike_fast'];
+    const actionDef = ACTIONS[item.actionId] ?? FAST_STRIKE_ACTION;
 
     // Determine target location at this time:
     // If attack executes before step speed (0.35s), opponents are still at origin positions.
@@ -318,8 +315,8 @@ export function resolveTurn(
     const hitTarget = Object.values(updatedCombatants).find((c) => {
       if (!c.isAlive || c.id === item.actorId) return false;
       const targetPosAtTime = targetIsPostMove
-        ? intendedPositions[c.id]
-        : originPositions[c.id];
+        ? intendedOf(c.id)
+        : originOf(c.id);
       return isEqual(targetPosAtTime, item.targetPos);
     });
 
@@ -342,7 +339,7 @@ export function resolveTurn(
     const isBlocked =
       targetGuard &&
       (isEqual(targetGuard.guardedTile, combatant.position) ||
-        isEqual(targetGuard.guardedTile, originPositions[item.actorId]));
+        isEqual(targetGuard.guardedTile, originOf(item.actorId)));
 
     if (isBlocked) {
       // BLOCKED!
@@ -400,7 +397,7 @@ export function resolveTurn(
   // Check Whiffed Blocks: Did any combatant block empty air?
   for (const item of scheduledList) {
     if (item.actionId === 'block') {
-      const combatant = updatedCombatants[item.actorId];
+      const combatant = combatantOf(item.actorId);
       if (!successfulBlocks.has(item.actorId)) {
         events.push({
           speedTimestamp: item.effectiveSpeed,
@@ -418,9 +415,9 @@ export function resolveTurn(
 
   // 4. Apply final movement positions at step time (0.35s)
   for (const id of aliveIds) {
-    const prevPos = updatedCombatants[id].position;
-    const finalPos = intendedPositions[id];
-    updatedCombatants[id].position = finalPos;
+    const prevPos = combatantOf(id).position;
+    const finalPos = intendedOf(id);
+    combatantOf(id).position = finalPos;
 
     if (!isEqual(prevPos, finalPos)) {
       events.push({
@@ -429,14 +426,14 @@ export function resolveTurn(
         actorId: id,
         fromPosition: prevPos,
         toPosition: finalPos,
-        message: `${updatedCombatants[id].name} moved to (${finalPos.x}, ${finalPos.y}).`,
+        message: `${combatantOf(id).name} moved to (${finalPos.x}, ${finalPos.y}).`,
       });
     }
   }
 
   // 5. Apply new Advantage and Stagger flags for the NEXT turn
   for (const id of aliveIds) {
-    const combatant = updatedCombatants[id];
+    const combatant = combatantOf(id);
     if (combatant.isAlive) {
       if (nextAdvantage[id]) {
         combatant.hasAdvantage = true;
@@ -449,9 +446,10 @@ export function resolveTurn(
 
   // Check winner
   const survivors = Object.values(updatedCombatants).filter((c) => c.isAlive);
+  const [soleSurvivor, ...otherSurvivors] = survivors;
   let winnerId: string | undefined = undefined;
-  if (survivors.length === 1 && aliveIds.length > 1) {
-    winnerId = survivors[0].id;
+  if (soleSurvivor && otherSurvivors.length === 0 && aliveIds.length > 1) {
+    winnerId = soleSurvivor.id;
   }
 
   // Sort events chronologically by speed timestamp so resolution plays in exact timeline order
