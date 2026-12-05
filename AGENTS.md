@@ -18,7 +18,7 @@ Single-context: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/d
 
 ## Validating changes
 
-Your change is done when `npm run check` passes at the repo root (typecheck of every package including `shared/tests`, then type-aware oxlint, then tests).
+Your change is done when `npm run check` passes at the repo root (typecheck of every package including `shared/tests`, then type-aware oxlint, then tests). CI (`.github/workflows/check.yml`) runs `npm run check` and `npm run build` on every pull request.
 
 `@game/shared` resolves to its TypeScript source through the `@game/source` export condition in typecheck, `vite` and `tsx` dev. You never need to build `shared` to check or run the other packages. Only `npm run build` and `npm start` use `shared/dist`. Each package's `tsconfig.json` is the check config; `tsconfig.build.json` emits.
 
