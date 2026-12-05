@@ -12,9 +12,12 @@
     "test": "npm run test --workspaces --if-present",
     "build": "npm --workspace=@game/shared run build && npm --workspace=@game/server run build && npm --workspace=@game/client run build",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "check": "npm run typecheck && npm run test"
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "lint": "oxlint --type-aware --deny-warnings"
   },
   "devDependencies": {
+    "oxlint": "^1.96.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "typescript": "^7.0.2"
   }
 }

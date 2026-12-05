@@ -1,0 +1,10 @@
+// Production build: resolves @game/shared to its built dist, emits to ./dist.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "customConditions": []
+  }
+}

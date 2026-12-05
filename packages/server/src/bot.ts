@@ -5,8 +5,8 @@ const DIRECTIONS: Direction[] = ['N', 'S', 'E', 'W'];
 export function decideBotAction(
   bot: Combatant,
   allCombatants: Record<string, Combatant>,
-  gridWidth: number,
-  gridHeight: number
+  _gridWidth: number,
+  _gridHeight: number
 ): QueuedAction {
   // Find nearest alive enemy
   const enemies = Object.values(allCombatants).filter(

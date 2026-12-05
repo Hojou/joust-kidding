@@ -1,0 +1,21 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "oxc", "eslint"],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/restrict-template-expressions": "error",
+    "typescript/no-base-to-string": "error",
+
+    // Off until `noUncheckedIndexedAccess` is on: without it, Record lookups are typed
+    // as always-present, so this rule flags runtime guards that are actually needed.
+    "typescript/no-unnecessary-condition": "off",
+    // Off: ~95 hits on idiomatic `if (obj)` / `if (str)` checks, mostly noise.
+    "typescript/strict-boolean-expressions": "off"
+  },
+  "ignorePatterns": ["**/dist/**"]
+}
