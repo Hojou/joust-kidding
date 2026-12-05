@@ -136,7 +136,7 @@ describe('Resolution Pipeline', () => {
     // A is at (3, 3) facing E, B is at (4, 3) facing North (guarding North)
     const combatants = {
       p1: { ...warriorA, position: { x: 3, y: 3 } },
-      p2: { ...warriorB, position: { x: 4, y: 3 }, facing: 'N' },
+      p2: { ...warriorB, position: { x: 4, y: 3 }, facing: 'N' as const },
     };
     const actions: Record<string, QueuedAction> = {
       p1: { combatantId: 'p1', actionId: 'strike_fast', direction: 'E' }, // hits B from West
