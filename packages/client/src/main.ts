@@ -161,7 +161,9 @@ class GameApp {
         }
       }
     } else if (msg.type === 'resolution_results') {
-      this.playResolutionSequence(msg.results);
+      this.playResolutionSequence(msg.results).catch((err: unknown) => {
+        console.error('[Client] Resolution playback failed', err);
+      });
     } else if (msg.type === 'player_joined') {
       this.hud.logTicker(`${msg.name} entered the arena.`);
       if (!this.myPlayerId && msg.playerId.startsWith('player_')) {
@@ -241,21 +243,21 @@ class GameApp {
       else if (event.type === 'mutual_bounce') {
         if (actorMesh) {
           actorMesh.showCombatNotification('🌀 BOUNCE', 'whiff', 900);
-          actorMesh.animateBounce();
+          void actorMesh.animateBounce();
         }
         if (targetMesh) {
           targetMesh.showCombatNotification('🌀 BOUNCE', 'whiff', 900);
-          targetMesh.animateBounce();
+          void targetMesh.animateBounce();
         }
         await new Promise((r) => setTimeout(r, 220));
       } else if (event.type === 'sumo_push') {
         if (actorMesh) {
           actorMesh.showCombatNotification('💥 PUSH!', 'action', 900);
-          actorMesh.animateStrike();
+          void actorMesh.animateStrike();
         }
         if (targetMesh) {
           targetMesh.showCombatNotification('💫 PUSHED!', 'whiff', 900);
-          targetMesh.animateBounce();
+          void targetMesh.animateBounce();
         }
         await new Promise((r) => setTimeout(r, 240));
       } 
@@ -275,7 +277,7 @@ class GameApp {
         }
         if (targetMesh) {
           targetMesh.showCombatNotification('🛡️ BLOCKED! ✨ Advantage', 'blocked', 1400);
-          targetMesh.animateBlock();
+          void targetMesh.animateBlock();
         }
         const isFast = event.damage !== undefined ? event.damage < 25 : false;
         await actorMesh.animateStrike(isFast, () => {
@@ -306,8 +308,8 @@ class GameApp {
         });
         const animB = targetMesh?.animateFastStrike();
         await Promise.all([animA, animB]);
-        if (actorMesh) actorMesh.animateBounce();
-        if (targetMesh) targetMesh.animateBounce();
+        if (actorMesh) void actorMesh.animateBounce();
+        if (targetMesh) void targetMesh.animateBounce();
         await new Promise((r) => setTimeout(r, 280));
         this.board.clearHighlight('combat');
       } 
@@ -335,7 +337,7 @@ class GameApp {
           }
           if (targetMesh) {
             targetMesh.showCombatNotification(`💥 HIT -${event.damage} HP`, 'hit', 1300);
-            targetMesh.animateBounce();
+            void targetMesh.animateBounce();
           }
           if (targetMesh && event.targetId && results.updatedCombatants[event.targetId]) {
             const updatedTarget = results.updatedCombatants[event.targetId];

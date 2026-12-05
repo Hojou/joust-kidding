@@ -1,8 +1,10 @@
+// Check config: used by `npm run typecheck`, oxlint --type-aware and editors.
+// Covers src and tests. Emitting lives in tsconfig.build.json.
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "outDir": "./dist",
-    "rootDir": "./src"
+    "noEmit": true,
+    "rootDir": "."
   },
-  "include": ["src/**/*"]
+  "include": ["src/**/*", "tests/**/*"]
 }

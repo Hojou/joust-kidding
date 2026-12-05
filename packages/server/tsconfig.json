@@ -1,8 +1,11 @@
+// Check config: used by `npm run typecheck`, oxlint --type-aware and editors.
+// Resolves @game/shared to its source. Emitting lives in tsconfig.build.json.
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "outDir": "./dist",
-    "rootDir": "./src",
+    "noEmit": true,
+    "rootDir": "../..",
+    "customConditions": ["@game/source"],
     // TS 6+ no longer auto-includes every @types package; Node globals must be opted into.
     "types": ["node"]
   },

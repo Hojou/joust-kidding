@@ -6,8 +6,8 @@
   "main": "./dist/index.js",
   "scripts": {
     "dev": "tsx watch --conditions=@game/source src/index.ts",
-    "build": "tsc",
-    "typecheck": "tsc -p tsconfig.check.json",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc",
     "start": "node dist/index.js"
   },
   "dependencies": {
