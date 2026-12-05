@@ -9,7 +9,9 @@
     "dev:server": "npm --workspace=@game/server run dev",
     "dev:client": "npm --workspace=@game/client run dev",
     "dev": "npm run dev:server & npm run dev:client",
-    "test": "npm --workspace=@game/shared run test",
-    "build": "npm --workspace=@game/shared run build && npm --workspace=@game/server run build && npm --workspace=@game/client run build"
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm --workspace=@game/shared run build && npm --workspace=@game/server run build && npm --workspace=@game/client run build",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "check": "npm run typecheck && npm run test"
   }
 }
