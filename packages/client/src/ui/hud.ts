@@ -1,4 +1,4 @@
-import { Combatant, Direction, PhaseType } from '@game/shared';
+import { Combatant, Direction, PhaseType, TimingConfig } from '@game/shared';
 
 export interface HudCallbacks {
   onActionSelect: (actionId: string) => void;
@@ -6,6 +6,7 @@ export interface HudCallbacks {
   onCancel: () => void;
   onAddBot: (isDummy?: boolean) => void;
   onRestart: () => void;
+  onTogglePace: () => void;
 }
 
 export class HudManager {
@@ -20,6 +21,8 @@ export class HudManager {
   private committedBadge: HTMLElement;
   private eventTicker: HTMLElement;
   private pacingBarFill: HTMLElement;
+  private hudPing: HTMLElement;
+  private btnPace: HTMLElement;
 
   // Vitality & Danger HUD elements
   private playerVitalityCard: HTMLElement;
@@ -44,6 +47,8 @@ export class HudManager {
     this.committedBadge = document.getElementById('committed-badge')!;
     this.eventTicker = document.getElementById('event-ticker')!;
     this.pacingBarFill = document.getElementById('pacing-bar-fill')!;
+    this.hudPing = document.getElementById('hud-ping')!;
+    this.btnPace = document.getElementById('btn-pace')!;
 
     // Action Slots
     this.slotStep = document.getElementById('slot-step')!;
@@ -100,6 +105,9 @@ export class HudManager {
     }
 
     // Top buttons
+    this.btnPace?.addEventListener('click', () => {
+      callbacks.onTogglePace();
+    });
     document.getElementById('btn-add-dummy')?.addEventListener('click', () => {
       callbacks.onAddBot(true);
     });
@@ -160,45 +168,76 @@ export class HudManager {
     this.setDirection('STAY');
   }
 
+  public updatePing(rttMs: number) {
+    if (!this.hudPing) return;
+    const rounded = Math.max(0, Math.round(rttMs));
+    this.hudPing.textContent = `• ${rounded}ms`;
+    if (rounded <= 80) {
+      this.hudPing.style.color = '#4ade80';
+    } else if (rounded <= 180) {
+      this.hudPing.style.color = '#fbbf24';
+    } else {
+      this.hudPing.style.color = '#f87171';
+    }
+  }
+
+  public updateTimingConfig(config?: TimingConfig) {
+    if (!config || !this.btnPace) return;
+    const maxSec = (config.maxPlanningMs / 1000).toFixed(1);
+    if (config.preset === 'blitz') {
+      this.btnPace.textContent = `🔥 Pace: Blitz (${maxSec}s)`;
+      this.btnPace.style.borderColor = '#f59e0b';
+    } else {
+      this.btnPace.textContent = `⚡ Pace: Normal (${maxSec}s)`;
+      this.btnPace.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+    }
+  }
+
   public updateCombatants(combatants: Record<string, Combatant>, myPlayerId: string | null) {
     const me = myPlayerId ? combatants[myPlayerId] : null;
 
     if (me) {
-      const advantageText = me.hasAdvantage ? ' ✨ ADVANTAGE (-0.10s)' : me.isStaggered ? ' ⚠️ STAGGERED (+0.20s)' : '';
+      const advBonus = (me.advantageBonus ?? 0.10).toFixed(2);
+      const stagPenalty = (me.staggerPenalty ?? 0.20).toFixed(2);
+      const advantageText = me.hasAdvantage
+        ? ` ✨ ADVANTAGE (-${advBonus}s)`
+        : me.isStaggered
+        ? ` ⚠️ STAGGERED (+${stagPenalty}s)`
+        : '';
+
       this.hudPlayerName.textContent = `${me.name} (You)${advantageText}`;
-      this.hudHpCurr.textContent = `${Math.max(0, me.health)}`;
+      const hp = Math.max(0, me.health);
+      this.hudHpCurr.textContent = `${hp}`;
       this.hudHpMax.textContent = `${me.maxHealth}`;
 
-      const pct = Math.max(0, Math.min(100, (me.health / me.maxHealth) * 100));
+      const pct = Math.max(0, Math.min(100, (hp / me.maxHealth) * 100));
       this.hudHpFill.style.width = `${pct}%`;
 
-      const strikesLeft = Math.ceil(Math.max(0, me.health) / 25);
-
-      if (!me.isAlive || me.health <= 0) {
+      if (!me.isAlive || hp <= 0) {
         this.hudHpFill.className = 'vitality-bar-fill critical';
         this.hudHpNumber.className = 'vitality-hp-number critical';
         this.playerVitalityCard.className = 'player-vitality-card interactive danger';
         this.hudTacticalStatus.className = 'tactical-status-badge critical';
         this.hudTacticalStatus.textContent = '💀 DEFEATED';
-        this.hudHitsRemaining.textContent = '0 Strikes Left';
+        this.hudHitsRemaining.textContent = '0 HP';
         this.dangerVignette.classList.remove('active');
         this.criticalRetreatAlert.classList.remove('visible');
-      } else if (strikesLeft <= 1) {
+      } else if (hp <= 35) {
         this.hudHpFill.className = 'vitality-bar-fill critical';
         this.hudHpNumber.className = 'vitality-hp-number critical';
         this.playerVitalityCard.className = 'player-vitality-card interactive danger';
         this.hudTacticalStatus.className = 'tactical-status-badge critical';
-        this.hudTacticalStatus.textContent = '🚨 CRITICAL! 1 HIT FROM DEFEAT';
-        this.hudHitsRemaining.textContent = '1 Strike Left — RETREAT!';
+        this.hudTacticalStatus.textContent = '🚨 CRITICAL! 1 HEAVY HIT FROM DEFEAT';
+        this.hudHitsRemaining.textContent = `${hp} HP — RETREAT!`;
         this.dangerVignette.classList.add('active');
         this.criticalRetreatAlert.classList.add('visible');
-      } else if (strikesLeft === 2) {
+      } else if (hp <= 65) {
         this.hudHpFill.className = 'vitality-bar-fill warning';
         this.hudHpNumber.className = 'vitality-hp-number warning';
         this.playerVitalityCard.className = 'player-vitality-card interactive';
         this.hudTacticalStatus.className = 'tactical-status-badge warning';
-        this.hudTacticalStatus.textContent = '🟠 CAUTION! 2 HITS REMAINING';
-        this.hudHitsRemaining.textContent = '2 Strikes Left — Watch Spacing';
+        this.hudTacticalStatus.textContent = '🟠 CAUTION! WATCH HEAVY STRIKES';
+        this.hudHitsRemaining.textContent = `${hp} HP • Heavy: 35 / Fast: 15`;
         this.dangerVignette.classList.remove('active');
         this.criticalRetreatAlert.classList.remove('visible');
       } else {
@@ -206,8 +245,8 @@ export class HudManager {
         this.hudHpNumber.className = 'vitality-hp-number';
         this.playerVitalityCard.className = 'player-vitality-card interactive';
         this.hudTacticalStatus.className = 'tactical-status-badge';
-        this.hudTacticalStatus.textContent = '🟢 READY • 4 HITS TO DEFEAT';
-        this.hudHitsRemaining.textContent = '4 Strikes Left';
+        this.hudTacticalStatus.textContent = `🟢 READY • ${hp} HP`;
+        this.hudHitsRemaining.textContent = 'Heavy: 35 / Fast: 15';
         this.dangerVignette.classList.remove('active');
         this.criticalRetreatAlert.classList.remove('visible');
       }
@@ -251,7 +290,7 @@ export class HudManager {
 
       if (!c.isAlive) {
         fill.className = 'roster-bar-fill dead';
-      } else if (c.health <= 25) {
+      } else if (c.health <= 35) {
         fill.className = 'roster-bar-fill danger';
       } else if (!isSelf) {
         fill.className = 'roster-bar-fill enemy';
@@ -323,7 +362,7 @@ export class HudManager {
       this.committedBadge.textContent = `${actionSummary} ✓`;
       this.committedBadge.classList.add('active');
     } else {
-      this.committedBadge.textContent = 'AIM WITH WASD / CLICK';
+      this.committedBadge.textContent = actionSummary || 'AIM WITH WASD / CLICK';
       this.committedBadge.classList.remove('active');
     }
   }

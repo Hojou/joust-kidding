@@ -21,15 +21,15 @@ _Avoid_: Board, scene
 ### Pacing & Turns
 
 **Combat Cycle**:
-The recurring 5.0-second operational loop consisting of a 3.0-second Planning Phase followed by a 2.0-second Resolution Phase, synchronized to 10 beats at 120 BPM (Beats 1–6 Planning, Beats 7–10 Resolution).
+The recurring operational loop consisting of an adaptive Planning Phase followed by a concurrent Resolution Phase (historically fixed at 5.0s / 10 beats at 120 BPM, now supporting Normal and Blitz timing presets with early Lock-In resolution).
 _Avoid_: Turn, tick, round, beat
 
 **Planning Phase**:
-The fixed time window (strictly 3.0 seconds, spanning beats 1 through 6 of the Combat Cycle) during which all players simultaneously submit and adjust their secret Action.
+The bounded time window (governed by a minimum floor, a short post-input combo settle grace once all alive human players commit, and a maximum cap with per-player RTT-fair deadline grace) during which all players simultaneously submit and adjust their secret Action.
 _Avoid_: Turn, input phase, think time
 
 **Resolution Phase**:
-The automated 2.0-second window (spanning beats 7 through 10 of the Combat Cycle) where the server chronologically processes all submitted Actions along a continuous speed timeline and broadcasts the resulting state for animation and outcome badges.
+The automated concurrent execution window (1.1–1.3s depending on timing preset, historically 2.0s) where the server chronologically processes all submitted Actions along a continuous speed timeline and broadcasts the resulting events for simultaneous animation and Combat Badges.
 _Avoid_: Tick, execution phase, animation window
 
 **Lock-In**:

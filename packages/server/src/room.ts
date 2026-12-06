@@ -1,14 +1,39 @@
 import {
   Combatant,
+  Direction,
   GameState,
   PhaseType,
   QueuedAction,
   resolveTurn,
   ServerMessage,
+  TIMING_PRESETS,
+  TimingConfig,
+  TimingPreset,
   WARRIOR_CLASS,
 } from '@game/shared';
-import { WebSocket } from 'ws';
 import { decideBotAction } from './bot.js';
+
+export interface PlayerTransport {
+  readonly readyState: number;
+  send(data: string): void;
+}
+
+const SOCKET_OPEN = 1;
+
+const STARTING_SPAWNS: Array<{ pos: { x: number; y: number }; facing: Direction }> = [
+  { pos: { x: 1, y: 3 }, facing: 'E' },
+  { pos: { x: 5, y: 3 }, facing: 'W' },
+  { pos: { x: 3, y: 1 }, facing: 'S' },
+  { pos: { x: 3, y: 5 }, facing: 'N' },
+  { pos: { x: 1, y: 1 }, facing: 'E' },
+  { pos: { x: 5, y: 5 }, facing: 'W' },
+  { pos: { x: 5, y: 1 }, facing: 'W' },
+  { pos: { x: 1, y: 5 }, facing: 'E' },
+  { pos: { x: 2, y: 1 }, facing: 'S' },
+  { pos: { x: 4, y: 5 }, facing: 'N' },
+  { pos: { x: 1, y: 2 }, facing: 'E' },
+  { pos: { x: 5, y: 4 }, facing: 'W' },
+];
 
 export class GameRoom {
   public roomCode: string;
@@ -16,14 +41,21 @@ export class GameRoom {
   public gridHeight = 7;
   public phase: PhaseType = 'waiting';
   public turnNumber = 0;
-  public phaseTimeRemaining = 3;
+  public timing: TimingConfig = { ...TIMING_PRESETS.normal };
 
   private combatants: Record<string, Combatant> = {};
-  private playerSockets: Map<string, WebSocket> = new Map();
+  private playerSockets: Map<string, PlayerTransport> = new Map();
+  private playerRttMs: Map<string, number> = new Map();
   private queuedActions: Record<string, QueuedAction> = {};
   private lockedInPlayers: Set<string> = new Set();
-  private timerInterval: NodeJS.Timeout | null = null;
-  private phaseTimeout: NodeJS.Timeout | null = null;
+  private humanCommitted: Set<string> = new Set();
+
+  private planningStartTime = 0;
+  private hardDeadlineAt = 0;
+  private hardDeadlineTimeout: NodeJS.Timeout | null = null;
+  private earlyResolveTimeout: NodeJS.Timeout | null = null;
+  private resolutionTimeout: NodeJS.Timeout | null = null;
+
   private winnerId: string | undefined = undefined;
   private isResolving = false;
 
@@ -31,31 +63,110 @@ export class GameRoom {
     this.roomCode = roomCode;
   }
 
-  public addPlayer(socket: WebSocket, playerName: string): string {
+  private findFreeSpawn(
+    preferred: Array<{ pos: { x: number; y: number }; facing: Direction }>,
+    occupied: Set<string>
+  ): { pos: { x: number; y: number }; facing: Direction } {
+    for (const candidate of preferred) {
+      const key = `${candidate.pos.x},${candidate.pos.y}`;
+      if (!occupied.has(key)) {
+        return { pos: { ...candidate.pos }, facing: candidate.facing };
+      }
+    }
+    for (let y = 0; y < this.gridHeight; y++) {
+      for (let x = 0; x < this.gridWidth; x++) {
+        const key = `${x},${y}`;
+        if (!occupied.has(key)) {
+          return { pos: { x, y }, facing: 'E' };
+        }
+      }
+    }
+    return { pos: { x: 0, y: 0 }, facing: 'E' };
+  }
+
+  public recordPlayerRtt(playerId: string, rttMs: number): void {
+    const sample = Math.max(0, Math.min(1000, rttMs));
+    const prev = this.playerRttMs.get(playerId);
+    const next = prev === undefined ? sample : prev * 0.7 + sample * 0.3;
+    this.playerRttMs.set(playerId, next);
+
+    // If a high-RTT measurement arrives during an active planning window, extend hard deadline fairly
+    if (this.phase === 'planning' && !this.isResolving) {
+      const newHardDeadline = this.planningStartTime + this.timing.maxPlanningMs + this.computeRoomGraceMs();
+      if (newHardDeadline > this.hardDeadlineAt) {
+        this.hardDeadlineAt = newHardDeadline;
+        if (this.hardDeadlineTimeout) {
+          clearTimeout(this.hardDeadlineTimeout);
+        }
+        const remaining = Math.max(0, this.hardDeadlineAt - Date.now());
+        this.hardDeadlineTimeout = setTimeout(() => this.executeResolution(), remaining);
+      }
+    }
+  }
+
+  public getPlayerRtt(playerId: string): number {
+    return Math.round(this.playerRttMs.get(playerId) ?? 0);
+  }
+
+  public setTimingPreset(preset: TimingPreset): void {
+    const nextConfig = TIMING_PRESETS[preset];
+    if (!nextConfig) return;
+    this.timing = { ...nextConfig };
+    this.syncState();
+  }
+
+  private computePlayerGraceMs(playerId: string): number {
+    const rtt = this.playerRttMs.get(playerId) ?? 0;
+    return Math.min(
+      this.timing.maxLagGraceMs,
+      Math.ceil(rtt + this.timing.jitterMarginMs)
+    );
+  }
+
+  private computeRoomGraceMs(): number {
+    let maxAliveHumanRtt = 0;
+    for (const c of Object.values(this.combatants)) {
+      if (!c.isBot && c.isAlive) {
+        const rtt = this.playerRttMs.get(c.id) ?? 0;
+        if (rtt > maxAliveHumanRtt) {
+          maxAliveHumanRtt = rtt;
+        }
+      }
+    }
+    return Math.min(
+      this.timing.maxLagGraceMs,
+      Math.ceil(maxAliveHumanRtt + this.timing.jitterMarginMs)
+    );
+  }
+
+  public addPlayer(socket: PlayerTransport, playerName: string): string {
     const playerId = `player_${Math.random().toString(36).substring(2, 7)}`;
     this.playerSockets.set(playerId, socket);
 
-    // Initial position on opposite sides
+    const occupied = new Set(
+      Object.values(this.combatants).map((c) => `${c.position.x},${c.position.y}`)
+    );
     const existingCount = Object.keys(this.combatants).length;
-    const initialPos =
-      existingCount === 0
-        ? { x: 1, y: 3 }
-        : existingCount === 1
-        ? { x: 5, y: 3 }
-        : { x: Math.floor(Math.random() * 5) + 1, y: Math.floor(Math.random() * 5) + 1 };
+    const spawn = this.findFreeSpawn(STARTING_SPAWNS, occupied);
 
     this.combatants[playerId] = {
       id: playerId,
       name: playerName || `Warrior ${existingCount + 1}`,
       classId: WARRIOR_CLASS.id,
-      position: initialPos,
-      facing: existingCount === 0 ? 'E' : 'W',
+      position: spawn.pos,
+      facing: spawn.facing,
       health: WARRIOR_CLASS.maxHealth,
       maxHealth: WARRIOR_CLASS.maxHealth,
       pushPower: WARRIOR_CLASS.basePushPower,
       isAlive: true,
       isBot: false,
     };
+
+    // Give a newly joined player breathing room if a planning phase is already underway
+    if (this.phase === 'planning' && this.earlyResolveTimeout) {
+      clearTimeout(this.earlyResolveTimeout);
+      this.earlyResolveTimeout = null;
+    }
 
     this.broadcast({
       type: 'player_joined',
@@ -77,34 +188,34 @@ export class GameRoom {
     const botId = `bot_${Math.random().toString(36).substring(2, 7)}`;
     const botNum = Object.values(this.combatants).filter((c) => c.isBot).length + 1;
 
-    // Pick a spawn location not occupied by an existing combatant
     const occupied = new Set(
       Object.values(this.combatants).map((c) => `${c.position.x},${c.position.y}`)
     );
-    // If it's a dummy, prioritize spawning adjacent or close to player (x: 2, y: 3) for immediate testing
-    const candidateSpawns = isDummy
+    const candidateSpawns: Array<{ pos: { x: number; y: number }; facing: Direction }> = isDummy
       ? [
-          { x: 2, y: 3 },
-          { x: 3, y: 3 },
-          { x: 1, y: 4 },
-          { x: 1, y: 2 },
-          { x: 5, y: 3 },
+          { pos: { x: 2, y: 3 }, facing: 'W' },
+          { pos: { x: 3, y: 3 }, facing: 'W' },
+          { pos: { x: 1, y: 4 }, facing: 'N' },
+          { pos: { x: 1, y: 2 }, facing: 'S' },
+          { pos: { x: 5, y: 3 }, facing: 'W' },
+          ...STARTING_SPAWNS,
         ]
       : [
-          { x: 5, y: 3 },
-          { x: 5, y: 5 },
-          { x: 3, y: 5 },
-          { x: 3, y: 1 },
-          { x: 1, y: 5 },
+          { pos: { x: 5, y: 3 }, facing: 'W' },
+          { pos: { x: 5, y: 5 }, facing: 'W' },
+          { pos: { x: 3, y: 5 }, facing: 'N' },
+          { pos: { x: 3, y: 1 }, facing: 'S' },
+          { pos: { x: 1, y: 5 }, facing: 'E' },
+          ...STARTING_SPAWNS,
         ];
-    const spawnPos = candidateSpawns.find((s) => !occupied.has(`${s.x},${s.y}`)) || { x: 5, y: 3 };
+    const spawn = this.findFreeSpawn(candidateSpawns, occupied);
 
     this.combatants[botId] = {
       id: botId,
       name: isDummy ? `Training Dummy ${botNum}` : `Sparring Bot ${botNum}`,
       classId: WARRIOR_CLASS.id,
-      position: spawnPos,
-      facing: 'W',
+      position: spawn.pos,
+      facing: spawn.facing,
       health: WARRIOR_CLASS.maxHealth,
       maxHealth: WARRIOR_CLASS.maxHealth,
       pushPower: WARRIOR_CLASS.basePushPower,
@@ -114,20 +225,14 @@ export class GameRoom {
     };
 
     if (this.phase === 'planning') {
-      if (isDummy) {
-        this.queuedActions[botId] = {
-          combatantId: botId,
-          actionId: 'step',
-          direction: 'STAY',
-        };
-      } else {
-        this.queuedActions[botId] = decideBotAction(
-          this.combatants[botId],
-          this.combatants,
-          this.gridWidth,
-          this.gridHeight
-        );
-      }
+      this.queuedActions[botId] = isDummy
+        ? { combatantId: botId, actionId: 'step', direction: 'STAY' }
+        : decideBotAction(
+            this.combatants[botId],
+            this.combatants,
+            this.gridWidth,
+            this.gridHeight
+          );
       this.lockedInPlayers.add(botId);
     }
 
@@ -142,9 +247,11 @@ export class GameRoom {
 
   public removePlayer(playerId: string) {
     this.playerSockets.delete(playerId);
+    this.playerRttMs.delete(playerId);
     delete this.combatants[playerId];
     delete this.queuedActions[playerId];
     this.lockedInPlayers.delete(playerId);
+    this.humanCommitted.delete(playerId);
 
     this.broadcast({ type: 'player_left', playerId });
     this.syncState();
@@ -157,17 +264,82 @@ export class GameRoom {
       this.combatants = {};
       this.queuedActions = {};
       this.lockedInPlayers.clear();
+      this.humanCommitted.clear();
       this.syncState();
+      return;
+    }
+
+    if (this.phase === 'planning' && !this.isResolving) {
+      this.maybeScheduleEarlyResolution(Date.now());
     }
   }
 
   public handleLockIn(playerId: string, action: QueuedAction) {
     if (this.phase !== 'planning' || this.isResolving) return;
-    this.queuedActions[playerId] = action;
-    this.lockedInPlayers.add(playerId);
 
-    this.syncState();
-    // Fixed 3.0s countdown: do not fast-forward early, letting the steady rhythm play out
+    const combatant = this.combatants[playerId];
+    if (!combatant || !combatant.isAlive || combatant.isBot) return;
+
+    const now = Date.now();
+    const playerDeadline =
+      this.planningStartTime +
+      this.timing.maxPlanningMs +
+      this.computePlayerGraceMs(playerId);
+
+    if (now > playerDeadline) {
+      return; // Late packet past this player's fair deadline
+    }
+
+    this.queuedActions[playerId] = {
+      ...action,
+      combatantId: playerId,
+    };
+    this.lockedInPlayers.add(playerId);
+    this.humanCommitted.add(playerId);
+
+    this.maybeScheduleEarlyResolution(now);
+  }
+
+  public handleCancel(playerId: string) {
+    if (this.phase !== 'planning' || this.isResolving) return;
+
+    delete this.queuedActions[playerId];
+    this.lockedInPlayers.delete(playerId);
+    this.humanCommitted.delete(playerId);
+
+    if (this.earlyResolveTimeout) {
+      clearTimeout(this.earlyResolveTimeout);
+      this.earlyResolveTimeout = null;
+    }
+  }
+
+  private maybeScheduleEarlyResolution(now: number) {
+    const aliveHumans = Object.values(this.combatants).filter(
+      (c) => !c.isBot && c.isAlive
+    );
+    if (aliveHumans.length === 0) return;
+
+    const allHumansCommitted = aliveHumans.every((c) =>
+      this.humanCommitted.has(c.id)
+    );
+    if (!allHumansCommitted) return;
+
+    if (this.earlyResolveTimeout) {
+      clearTimeout(this.earlyResolveTimeout);
+      this.earlyResolveTimeout = null;
+    }
+
+    const fireAt = Math.max(
+      this.planningStartTime + this.timing.minPlanningMs,
+      now + this.timing.earlySettleMs
+    );
+
+    if (fireAt < this.hardDeadlineAt) {
+      const delay = Math.max(0, fireAt - now);
+      this.earlyResolveTimeout = setTimeout(() => {
+        this.executeResolution();
+      }, delay);
+    }
   }
 
   public startRound() {
@@ -175,86 +347,96 @@ export class GameRoom {
     this.isResolving = false;
     this.phase = 'planning';
     this.turnNumber = 1;
-    this.phaseTimeRemaining = 3;
     this.winnerId = undefined;
     this.queuedActions = {};
     this.lockedInPlayers.clear();
+    this.humanCommitted.clear();
 
-    // Reset health and status
-    const STARTING_SPAWNS: Array<{ pos: { x: number; y: number }; facing: 'N' | 'S' | 'E' | 'W' }> = [
-      { pos: { x: 1, y: 3 }, facing: 'E' },
-      { pos: { x: 5, y: 3 }, facing: 'W' },
-      { pos: { x: 3, y: 1 }, facing: 'S' },
-      { pos: { x: 3, y: 5 }, facing: 'N' },
-    ];
+    const occupied = new Set<string>();
+    const allCombatants = Object.values(this.combatants);
+    const nonDummies = allCombatants.filter((c) => !c.isDummy);
+    const dummies = allCombatants.filter((c) => c.isDummy);
 
-    const ids = Object.keys(this.combatants);
-    for (let i = 0; i < ids.length; i++) {
-      const c = this.combatants[ids[i]];
+    // Reset health, status, and non-overlapping spawns
+    for (let i = 0; i < nonDummies.length; i++) {
+      const c = nonDummies[i];
       c.health = c.maxHealth;
       c.isAlive = true;
       c.hasAdvantage = false;
       c.isStaggered = false;
-      const spawn = c.isDummy
-        ? { pos: { x: 2, y: 3 }, facing: 'W' as const }
-        : (STARTING_SPAWNS[i] || {
-            pos: { x: Math.min(this.gridWidth - 1, i + 1), y: 3 },
-            facing: 'E' as const,
-          });
-      c.position = { ...spawn.pos };
+      c.advantageBonus = undefined;
+      c.staggerPenalty = undefined;
+
+      const preferred =
+        i < STARTING_SPAWNS.length ? [STARTING_SPAWNS[i], ...STARTING_SPAWNS] : STARTING_SPAWNS;
+      const spawn = this.findFreeSpawn(preferred, occupied);
+      occupied.add(`${spawn.pos.x},${spawn.pos.y}`);
+      c.position = spawn.pos;
+      c.facing = spawn.facing;
+    }
+
+    for (const c of dummies) {
+      c.health = c.maxHealth;
+      c.isAlive = true;
+      c.hasAdvantage = false;
+      c.isStaggered = false;
+      c.advantageBonus = undefined;
+      c.staggerPenalty = undefined;
+
+      const preferred: Array<{ pos: { x: number; y: number }; facing: Direction }> = [
+        { pos: { x: 2, y: 3 }, facing: 'W' },
+        { pos: { x: 3, y: 3 }, facing: 'W' },
+        ...STARTING_SPAWNS,
+      ];
+      const spawn = this.findFreeSpawn(preferred, occupied);
+      occupied.add(`${spawn.pos.x},${spawn.pos.y}`);
+      c.position = spawn.pos;
       c.facing = spawn.facing;
     }
 
     this.startPlanningTimer();
-    this.syncState();
   }
 
   private startPlanningTimer() {
     this.clearAllTimers();
     this.isResolving = false;
     this.phase = 'planning';
-    this.phaseTimeRemaining = 3;
+    this.planningStartTime = Date.now();
     this.queuedActions = {};
     this.lockedInPlayers.clear();
+    this.humanCommitted.clear();
 
-    // Pre-decide bot actions
+    // Pre-decide bot actions (bots never block human early resolution)
     for (const combatant of Object.values(this.combatants)) {
       if (combatant.isBot && combatant.isAlive) {
-        if (combatant.isDummy) {
-          this.queuedActions[combatant.id] = {
-            combatantId: combatant.id,
-            actionId: 'step',
-            direction: 'STAY',
-          };
-        } else {
-          this.queuedActions[combatant.id] = decideBotAction(
-            combatant,
-            this.combatants,
-            this.gridWidth,
-            this.gridHeight
-          );
-        }
+        this.queuedActions[combatant.id] = combatant.isDummy
+          ? { combatantId: combatant.id, actionId: 'step', direction: 'STAY' }
+          : decideBotAction(
+              combatant,
+              this.combatants,
+              this.gridWidth,
+              this.gridHeight
+            );
         this.lockedInPlayers.add(combatant.id);
       }
     }
 
+    const graceMs = this.computeRoomGraceMs();
+    this.hardDeadlineAt = this.planningStartTime + this.timing.maxPlanningMs + graceMs;
+
     this.broadcast({
       type: 'phase_change',
       phase: 'planning',
-      durationSeconds: 3,
+      durationSeconds: this.timing.maxPlanningMs / 1000,
+      minDurationSeconds: this.timing.minPlanningMs / 1000,
       turnNumber: this.turnNumber,
+      serverTime: this.planningStartTime,
     });
     this.syncState();
 
-    this.timerInterval = setInterval(() => {
-      this.phaseTimeRemaining -= 1;
-      this.syncState();
-
-      if (this.phaseTimeRemaining <= 0) {
-        this.clearAllTimers();
-        this.executeResolution();
-      }
-    }, 1000);
+    this.hardDeadlineTimeout = setTimeout(() => {
+      this.executeResolution();
+    }, this.timing.maxPlanningMs + graceMs);
   }
 
   private executeResolution() {
@@ -263,14 +445,6 @@ export class GameRoom {
     this.clearAllTimers();
 
     this.phase = 'resolution';
-    this.phaseTimeRemaining = 2;
-
-    this.broadcast({
-      type: 'phase_change',
-      phase: 'resolution',
-      durationSeconds: 2.0,
-      turnNumber: this.turnNumber,
-    });
 
     // Fill missing actions with STAY
     for (const c of Object.values(this.combatants)) {
@@ -296,61 +470,76 @@ export class GameRoom {
     this.winnerId = result.winnerId;
 
     this.broadcast({
+      type: 'phase_change',
+      phase: 'resolution',
+      durationSeconds: this.timing.resolutionMs / 1000,
+      turnNumber: this.turnNumber,
+      serverTime: Date.now(),
+    });
+
+    // Broadcast events without an immediate post-resolution state_sync so HP/status isn't spoiled before impact frames
+    this.broadcast({
       type: 'resolution_results',
       results: result,
     });
 
-    this.syncState();
-
-    // Check if match won or round ended
     const totalCombatants = Object.keys(this.combatants).length;
     const aliveCombatants = Object.values(this.combatants).filter((c) => c.isAlive);
-
-    // In multiplayer (2+ combatants), end round when there is a winner or <=1 alive.
-    // In solo play (1 combatant), only end round if the player dies (0 alive).
     const isRoundOver =
       totalCombatants > 1
-        ? (this.winnerId !== undefined || aliveCombatants.length <= 1)
+        ? this.winnerId !== undefined || aliveCombatants.length <= 1
         : aliveCombatants.length === 0;
 
-    if (isRoundOver) {
-      this.phaseTimeout = setTimeout(() => {
+    this.resolutionTimeout = setTimeout(() => {
+      if (isRoundOver) {
         this.phase = 'round_over';
         this.isResolving = false;
         this.syncState();
-      }, 1500);
-      return;
-    }
+        return;
+      }
 
-    // Advance to next planning phase in 2.0s (giving resolution animations ample time to finish)
-    this.phaseTimeout = setTimeout(() => {
       this.turnNumber += 1;
       this.startPlanningTimer();
-    }, 2000);
+    }, this.timing.resolutionMs);
   }
 
   private clearAllTimers() {
-    if (this.timerInterval) {
-      clearInterval(this.timerInterval);
-      this.timerInterval = null;
+    if (this.hardDeadlineTimeout) {
+      clearTimeout(this.hardDeadlineTimeout);
+      this.hardDeadlineTimeout = null;
     }
-    if (this.phaseTimeout) {
-      clearTimeout(this.phaseTimeout);
-      this.phaseTimeout = null;
+    if (this.earlyResolveTimeout) {
+      clearTimeout(this.earlyResolveTimeout);
+      this.earlyResolveTimeout = null;
+    }
+    if (this.resolutionTimeout) {
+      clearTimeout(this.resolutionTimeout);
+      this.resolutionTimeout = null;
     }
   }
 
   public getGameState(): GameState {
+    const remainingSeconds =
+      this.phase === 'planning'
+        ? Math.min(
+            this.timing.maxPlanningMs / 1000,
+            Math.max(0, (this.hardDeadlineAt - Date.now()) / 1000)
+          )
+        : this.phase === 'resolution'
+        ? this.timing.resolutionMs / 1000
+        : 0;
+
     return {
       roomCode: this.roomCode,
       phase: this.phase,
       turnNumber: this.turnNumber,
-      phaseTimeRemaining: Math.max(0, this.phaseTimeRemaining),
+      phaseTimeRemaining: remainingSeconds,
       gridWidth: this.gridWidth,
       gridHeight: this.gridHeight,
       combatants: this.combatants,
       lockedInPlayers: Array.from(this.lockedInPlayers),
       recentEvents: [],
+      timingConfig: { ...this.timing },
       winnerId: this.winnerId,
     };
   }
@@ -365,7 +554,7 @@ export class GameRoom {
   public broadcast(msg: ServerMessage) {
     const payload = JSON.stringify(msg);
     for (const socket of this.playerSockets.values()) {
-      if (socket.readyState === WebSocket.OPEN) {
+      if (socket.readyState === SOCKET_OPEN) {
         socket.send(payload);
       }
     }
