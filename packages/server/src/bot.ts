@@ -5,20 +5,19 @@ const DIRECTIONS: Direction[] = ['N', 'S', 'E', 'W'];
 export function decideBotAction(
   bot: Combatant,
   allCombatants: Record<string, Combatant>,
-  gridWidth: number,
-  gridHeight: number
+  _gridWidth: number,
+  _gridHeight: number
 ): QueuedAction {
   // Find nearest alive enemy
   const enemies = Object.values(allCombatants).filter(
     (c) => c.isAlive && c.id !== bot.id
   );
 
-  if (enemies.length === 0) {
+  // Find closest enemy
+  let [nearestEnemy] = enemies;
+  if (!nearestEnemy) {
     return { combatantId: bot.id, actionId: 'step', direction: 'STAY' };
   }
-
-  // Find closest enemy
-  let nearestEnemy = enemies[0];
   let minDistance = 999;
   for (const enemy of enemies) {
     const d =

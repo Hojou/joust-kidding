@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { requireElement } from '../ui/dom.js';
 
 export class GameScene {
   public scene: THREE.Scene;
@@ -13,7 +14,7 @@ export class GameScene {
   private shakeDuration = 1;
 
   constructor(containerId: string) {
-    this.container = document.getElementById(containerId)!;
+    this.container = requireElement(containerId);
 
     // 1. Scene
     this.scene = new THREE.Scene();

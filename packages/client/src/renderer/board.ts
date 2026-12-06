@@ -30,14 +30,15 @@ export class BoardRenderer {
 
     // Create 7x7 grid of tiles
     for (let x = 0; x < width; x++) {
-      this.tileMeshes[x] = [];
+      const column: THREE.Mesh[] = [];
+      this.tileMeshes[x] = column;
       for (let y = 0; y < height; y++) {
         const mat = (x + y) % 2 === 0 ? tileMaterial : altTileMaterial;
         const tile = new THREE.Mesh(tileGeo, mat);
         tile.position.set(x, -0.2, y);
         tile.receiveShadow = true;
         this.group.add(tile);
-        this.tileMeshes[x][y] = tile;
+        column[y] = tile;
       }
     }
 
@@ -120,7 +121,6 @@ export class BoardRenderer {
     dir: string,
     windUpTime = 0.15
   ) {
-    if (!this.telegraphCtx) return;
     const ctx = this.telegraphCtx;
     ctx.clearRect(0, 0, 256, 256);
 
@@ -254,16 +254,12 @@ export class BoardRenderer {
   }
 
   public clearTargetTelegraph() {
-    if (this.telegraphReticleMesh) {
-      this.telegraphReticleMesh.visible = false;
-    }
-    if (this.telegraphArrowMesh) {
-      this.telegraphArrowMesh.visible = false;
-    }
+    this.telegraphReticleMesh.visible = false;
+    this.telegraphArrowMesh.visible = false;
   }
 
   public update(time: number) {
-    if (this.telegraphReticleMesh && this.telegraphReticleMesh.visible) {
+    if (this.telegraphReticleMesh.visible) {
       const pulse = 0.8 + Math.sin(time * 0.006) * 0.2;
       this.telegraphMat.opacity = pulse;
     }

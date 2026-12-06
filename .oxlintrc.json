@@ -1,0 +1,21 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "oxc", "eslint"],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/restrict-template-expressions": "error",
+    "typescript/no-base-to-string": "error",
+    // Trustworthy only because `noUncheckedIndexedAccess` is on (tsconfig.base.json):
+    // keyed lookups are typed `T | undefined`, so guards on them are not flagged.
+    "typescript/no-unnecessary-condition": "error",
+
+    // Off: ~95 hits on idiomatic `if (obj)` / `if (str)` checks, mostly noise.
+    "typescript/strict-boolean-expressions": "off"
+  },
+  "ignorePatterns": ["**/dist/**"]
+}

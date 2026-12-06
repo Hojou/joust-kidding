@@ -7,16 +7,17 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
+      "@game/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     }
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc",
     "test": "vitest run"
   },
   "devDependencies": {
-    "typescript": "^5.7.0",
     "vitest": "^2.1.0"
   }
 }

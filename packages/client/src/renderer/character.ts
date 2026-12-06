@@ -1,5 +1,6 @@
 import { Combatant, Direction, Position } from '@game/shared';
 import * as THREE from 'three';
+import { roundRectPath } from './canvas.js';
 
 const DIR_YAW: Record<Direction, number> = {
   N: Math.PI,
@@ -65,14 +66,13 @@ export class CharacterMesh {
     this.group.add(this.overheadGroup);
 
     this.group.position.set(combatant.position.x, 0, combatant.position.y);
-    this.modelGroup.rotation.y = DIR_YAW[combatant.facing] || 0;
+    this.modelGroup.rotation.y = DIR_YAW[combatant.facing];
 
     scene.add(this.group);
   }
 
   private buildLowPolyModel(isSelf: boolean) {
-    // Colors
-    const armorColor = isSelf ? 0x2563eb : 0xd97706; // Blue for player, Orange/Gold for opponent/bot
+    const armorColor = isSelf ? 0x2563eb : 0xd97706;
     const metalColor = 0x94a3b8;
     const trimColor = 0xf59e0b;
 
@@ -192,7 +192,7 @@ export class CharacterMesh {
     this.labelMesh.position.set(0, 0.16, 0.01);
     this.overheadGroup.add(this.labelMesh);
 
-    // 2. Outer Bezel / Border (Dark charcoal backing)
+    // 2. Outer Bezel / Border
     const bezelGeo = new THREE.PlaneGeometry(0.92, 0.15);
     const bezelMat = new THREE.MeshBasicMaterial({
       color: 0x090d16,
@@ -203,7 +203,7 @@ export class CharacterMesh {
     bezel.position.set(0, 0, 0);
     this.overheadGroup.add(bezel);
 
-    // 3. Track (Dark slate empty bar)
+    // 3. Track
     const trackGeo = new THREE.PlaneGeometry(0.88, 0.11);
     const trackMat = new THREE.MeshBasicMaterial({
       color: 0x1e293b,
@@ -225,7 +225,7 @@ export class CharacterMesh {
     this.healthBarFill.position.set(0, 0, 0.004);
     this.overheadGroup.add(this.healthBarFill);
 
-    // 5. Strike Notches (4 hit segments -> 3 divider lines at 25%, 50%, 75%)
+    // 5. Strike Notches
     const notchGeo = new THREE.PlaneGeometry(0.016, 0.11);
     const notchMat = new THREE.MeshBasicMaterial({
       color: 0x090d16,
@@ -319,70 +319,44 @@ export class CharacterMesh {
       this.updateFacing(dir);
     }
 
-    // Apply Real-time Wind-Up Telegraph Stance on 3D character model
     if (actionId === 'strike_fast') {
-      // Coiled ready-to-jab stance: drawn back tight, sword leveled forward horizontally
       this.modelGroup.position.y = -0.04;
       this.modelGroup.rotation.x = 0.16;
-      if (this.rightArm) {
-        this.rightArm.rotation.x = -0.7;
-        this.rightArm.position.set(0.24, 0.42, -0.08);
-      }
-      if (this.swordGroup) {
-        this.swordGroup.rotation.x = 1.4;
-        this.swordGroup.position.set(0.24, 0.40, 0.06);
-      }
-      if (this.shieldMesh) {
-        this.shieldMesh.position.set(-0.28, 0.40, 0.04);
-        this.shieldMesh.rotation.y = 0;
-      }
+      this.rightArm.rotation.x = -0.7;
+      this.rightArm.position.set(0.24, 0.42, -0.08);
+      this.swordGroup.rotation.x = 1.4;
+      this.swordGroup.position.set(0.24, 0.40, 0.06);
+      this.shieldMesh.position.set(-0.28, 0.40, 0.04);
+      this.shieldMesh.rotation.y = 0;
     } else if (actionId === 'strike_heavy') {
-      // Powerful overhead wind-up stance: sword held high with arched back
       this.modelGroup.position.y = 0.02;
       this.modelGroup.rotation.x = -0.20;
-      if (this.rightArm) {
-        this.rightArm.rotation.x = -1.6;
-        this.rightArm.position.set(0.22, 0.62, 0.04);
-      }
-      if (this.swordGroup) {
-        this.swordGroup.rotation.x = -1.8;
-        this.swordGroup.position.set(0.22, 0.65, 0.0);
-      }
-      if (this.shieldMesh) {
-        this.shieldMesh.position.set(-0.28, 0.38, 0.04);
-        this.shieldMesh.rotation.y = 0;
-      }
+      this.rightArm.rotation.x = -1.6;
+      this.rightArm.position.set(0.22, 0.62, 0.04);
+      this.swordGroup.rotation.x = -1.8;
+      this.swordGroup.position.set(0.22, 0.65, 0.0);
+      this.shieldMesh.position.set(-0.28, 0.38, 0.04);
+      this.shieldMesh.rotation.y = 0;
     } else if (actionId === 'block') {
-      // Braced turtle guard: shield locked directly in front of torso
       this.modelGroup.position.y = -0.04;
       this.modelGroup.rotation.x = 0.08;
-      if (this.shieldMesh) {
-        this.shieldMesh.position.set(-0.16, 0.44, 0.28);
-        this.shieldMesh.rotation.y = -0.22;
-      }
-      if (this.rightArm) {
-        this.rightArm.rotation.x = -0.3;
-      }
-      if (this.swordGroup) {
-        this.swordGroup.rotation.x = 0.4;
-        this.swordGroup.position.set(0.24, 0.35, 0.05);
-      }
+      this.shieldMesh.position.set(-0.16, 0.44, 0.28);
+      this.shieldMesh.rotation.y = -0.22;
+      this.rightArm.rotation.x = -0.3;
+      this.swordGroup.rotation.x = 0.4;
+      this.swordGroup.position.set(0.24, 0.35, 0.05);
     } else if (actionId === 'step' && dir !== 'STAY') {
-      // Sprinter anticipation lean forward
       this.modelGroup.position.y = -0.02;
       this.modelGroup.rotation.x = 0.22;
-      if (this.rightArm) this.rightArm.rotation.x = 0.2;
-      if (this.swordGroup) this.swordGroup.rotation.x = 0.1;
-      if (this.shieldMesh) {
-        this.shieldMesh.position.set(-0.3, 0.42, 0.08);
-        this.shieldMesh.rotation.y = 0;
-      }
+      this.rightArm.rotation.x = 0.2;
+      this.swordGroup.rotation.x = 0.1;
+      this.shieldMesh.position.set(-0.3, 0.42, 0.08);
+      this.shieldMesh.rotation.y = 0;
     } else {
       this.resetIdlePose();
     }
 
-    // Overhead Telegraph Billboard (directly over character so player never has to look down at buttons)
-    if (this.isSelf && this.telegraphCtx) {
+    if (this.isSelf) {
       const ctx = this.telegraphCtx;
       const w = this.telegraphCanvas.width;
       const h = this.telegraphCanvas.height;
@@ -422,16 +396,9 @@ export class CharacterMesh {
 
       ctx.save();
       ctx.beginPath();
-      const radius = 14;
       const padX = 8;
       const padY = 6;
-      const pillW = w - padX * 2;
-      const pillH = h - padY * 2;
-      if (ctx.roundRect) {
-        ctx.roundRect(padX, padY, pillW, pillH, radius);
-      } else {
-        ctx.rect(padX, padY, pillW, pillH);
-      }
+      roundRectPath(ctx, padX, padY, w - padX * 2, h - padY * 2, 14);
       ctx.fillStyle = bgColor;
       ctx.strokeStyle = borderColor;
       ctx.lineWidth = 4;
@@ -463,15 +430,11 @@ export class CharacterMesh {
   public clearPlanningIntent() {
     this.cancelAnimations();
     this.resetIdlePose();
-    if (this.telegraphMesh) {
-      this.telegraphMesh.visible = false;
-    }
+    this.telegraphMesh.visible = false;
   }
 
   public hidePlanningTelegraph() {
-    if (this.telegraphMesh) {
-      this.telegraphMesh.visible = false;
-    }
+    this.telegraphMesh.visible = false;
   }
 
   public cancelAnimations() {
@@ -486,22 +449,14 @@ export class CharacterMesh {
     this.modelGroup.position.set(0, 0, 0);
     this.modelGroup.rotation.x = 0;
     this.modelGroup.rotation.z = 0;
-    if (this.rightArm) {
-      this.rightArm.position.set(0.24, 0.42, 0);
-      this.rightArm.rotation.set(0, 0, 0);
-    }
-    if (this.leftArm) {
-      this.leftArm.position.set(-0.24, 0.42, 0);
-      this.leftArm.rotation.set(0, 0, 0);
-    }
-    if (this.swordGroup) {
-      this.swordGroup.position.set(0.24, 0.35, 0.1);
-      this.swordGroup.rotation.set(0, 0, 0);
-    }
-    if (this.shieldMesh) {
-      this.shieldMesh.position.set(-0.3, 0.42, 0.08);
-      this.shieldMesh.rotation.set(0, 0, 0);
-    }
+    this.rightArm.position.set(0.24, 0.42, 0);
+    this.rightArm.rotation.set(0, 0, 0);
+    this.leftArm.position.set(-0.24, 0.42, 0);
+    this.leftArm.rotation.set(0, 0, 0);
+    this.swordGroup.position.set(0.24, 0.35, 0.1);
+    this.swordGroup.rotation.set(0, 0, 0);
+    this.shieldMesh.position.set(-0.3, 0.42, 0.08);
+    this.shieldMesh.rotation.set(0, 0, 0);
   }
 
   public showCombatNotification(
@@ -509,14 +464,13 @@ export class CharacterMesh {
     type: 'action' | 'hit' | 'blocked' | 'whiff' | 'clash' | 'disrupted' = 'action',
     durationMs = 1500
   ) {
-    if (!this.notifyCtx) return;
     const w = this.notifyCanvas.width;
     const h = this.notifyCanvas.height;
     this.notifyCtx.clearRect(0, 0, w, h);
 
-    let bgColor = 'rgba(15, 23, 42, 0.94)';
-    let borderColor = '#38bdf8';
-    let textColor = '#ffffff';
+    let bgColor: string;
+    let borderColor: string;
+    let textColor: string;
 
     switch (type) {
       case 'action':
@@ -553,17 +507,9 @@ export class CharacterMesh {
 
     this.notifyCtx.save();
     this.notifyCtx.beginPath();
-    const radius = 14;
     const padX = 10;
     const padY = 8;
-    const pillW = w - padX * 2;
-    const pillH = h - padY * 2;
-
-    if (this.notifyCtx.roundRect) {
-      this.notifyCtx.roundRect(padX, padY, pillW, pillH, radius);
-    } else {
-      this.notifyCtx.rect(padX, padY, pillW, pillH);
-    }
+    roundRectPath(this.notifyCtx, padX, padY, w - padX * 2, h - padY * 2, 14);
 
     this.notifyCtx.fillStyle = bgColor;
     this.notifyCtx.strokeStyle = borderColor;
@@ -589,7 +535,6 @@ export class CharacterMesh {
   }
 
   private drawLabel(hp: number, maxHp: number) {
-    if (!this.labelCtx) return;
     const w = this.labelCanvas.width;
     const h = this.labelCanvas.height;
     this.labelCtx.clearRect(0, 0, w, h);
@@ -597,20 +542,11 @@ export class CharacterMesh {
     const isCritical = hp <= 35 && hp > 0;
     const isDead = hp <= 0;
 
-    // Draw background pill
     this.labelCtx.save();
     this.labelCtx.beginPath();
-    const radius = 12;
     const padX = 14;
     const padY = 8;
-    const pillW = w - padX * 2;
-    const pillH = h - padY * 2;
-
-    if (this.labelCtx.roundRect) {
-      this.labelCtx.roundRect(padX, padY, pillW, pillH, radius);
-    } else {
-      this.labelCtx.rect(padX, padY, pillW, pillH);
-    }
+    roundRectPath(this.labelCtx, padX, padY, w - padX * 2, h - padY * 2, 12);
 
     if (isDead) {
       this.labelCtx.fillStyle = 'rgba(15, 23, 42, 0.85)';
@@ -630,7 +566,6 @@ export class CharacterMesh {
     this.labelCtx.fill();
     this.labelCtx.stroke();
 
-    // Text
     this.labelCtx.textAlign = 'center';
     this.labelCtx.textBaseline = 'middle';
     this.labelCtx.font = 'bold 22px system-ui, sans-serif';
@@ -660,7 +595,7 @@ export class CharacterMesh {
   }
 
   public updateFacing(dir: Direction) {
-    if (dir !== 'STAY' && DIR_YAW[dir] !== undefined) {
+    if (dir !== 'STAY') {
       this.modelGroup.rotation.y = DIR_YAW[dir];
       this.combatant.facing = dir;
     }
@@ -676,16 +611,12 @@ export class CharacterMesh {
     this.combatant.isAlive = true;
     this.modelGroup.rotation.x = 0;
     this.modelGroup.rotation.z = 0;
-    this.modelGroup.rotation.y = DIR_YAW[this.combatant.facing] || 0;
+    this.modelGroup.rotation.y = DIR_YAW[this.combatant.facing];
     this.modelGroup.position.set(0, 0, 0);
     this.group.position.set(this.combatant.position.x, 0, this.combatant.position.y);
     this.overheadGroup.visible = true;
-    if (this.notifyMesh) {
-      this.notifyMesh.visible = false;
-    }
-    if (this.telegraphMesh) {
-      this.telegraphMesh.visible = false;
-    }
+    this.notifyMesh.visible = false;
+    this.telegraphMesh.visible = false;
     this.resetIdlePose();
     this.updateHealth(this.combatant.health, this.combatant.maxHealth);
   }
@@ -693,7 +624,6 @@ export class CharacterMesh {
   public update(camera: THREE.Camera) {
     const nowMs = performance.now();
 
-    // Update impact hit-flash emissive pulse
     const isFlashing = nowMs < this.hitFlashUntil;
     for (const mat of this.flashMaterials) {
       if (isFlashing) {
@@ -709,7 +639,6 @@ export class CharacterMesh {
       this.overheadGroup.quaternion.copy(camera.quaternion);
       this.overheadGroup.visible = true;
 
-      // Pulse Advantage glowing aura
       if (this.combatant.hasAdvantage) {
         this.auraMesh.visible = true;
         const now = nowMs * 0.005;
@@ -720,7 +649,6 @@ export class CharacterMesh {
         this.auraMesh.visible = false;
       }
 
-      // Pulse Stagger warning ring
       if (this.combatant.isStaggered) {
         this.staggerRingMesh.visible = true;
         const now = nowMs * 0.008;
@@ -731,14 +659,12 @@ export class CharacterMesh {
         this.staggerRingMesh.visible = false;
       }
 
-      // Planning telegraph billboard subtle breathing pulse
-      if (this.telegraphMesh && this.telegraphMesh.visible) {
+      if (this.telegraphMesh.visible) {
         const pulse = 1.0 + Math.sin(nowMs * 0.006) * 0.03;
         this.telegraphMesh.scale.set(pulse, pulse, 1);
       }
 
-      // Action notification billboard auto-hide and scale decay
-      if (this.notifyMesh && this.notifyMesh.visible) {
+      if (this.notifyMesh.visible) {
         if (nowMs > this.notifyHideTime) {
           this.notifyMesh.visible = false;
         } else {
@@ -749,9 +675,7 @@ export class CharacterMesh {
       this.overheadGroup.visible = false;
       this.auraMesh.visible = false;
       this.staggerRingMesh.visible = false;
-      if (this.telegraphMesh) {
-        this.telegraphMesh.visible = false;
-      }
+      this.telegraphMesh.visible = false;
     }
   }
 
@@ -765,20 +689,15 @@ export class CharacterMesh {
 
     const fillMat = this.healthBarFill.material as THREE.MeshBasicMaterial;
     if (ratio <= 0.35) {
-      fillMat.color.setHex(0xef4444); // Critical red
+      fillMat.color.setHex(0xef4444);
     } else if (ratio <= 0.65) {
-      fillMat.color.setHex(0xf59e0b); // Warning amber
+      fillMat.color.setHex(0xf59e0b);
     } else {
-      fillMat.color.setHex(0x22c55e); // Healthy green
+      fillMat.color.setHex(0x22c55e);
     }
 
     this.drawLabel(hp, maxHp);
-
-    if (hp <= 0) {
-      this.overheadGroup.visible = false;
-    } else {
-      this.overheadGroup.visible = true;
-    }
+    this.overheadGroup.visible = hp > 0;
   }
 
   // Snappy hop-step animation
@@ -797,10 +716,9 @@ export class CharacterMesh {
         const elapsed = time - startTime;
         const t = Math.min(1, elapsed / duration);
 
-        // Linear X/Z + parabolic Y hop
         this.group.position.x = startX + (to.x - startX) * t;
         this.group.position.z = startZ + (to.y - startZ) * t;
-        this.group.position.y = Math.sin(t * Math.PI) * 0.35; // hop height
+        this.group.position.y = Math.sin(t * Math.PI) * 0.35;
 
         if (t < 1) {
           requestAnimationFrame(animate);
@@ -863,21 +781,15 @@ export class CharacterMesh {
 
       if (isFast) {
         this.modelGroup.rotation.x = -0.15 * subT;
-        if (this.rightArm) this.rightArm.rotation.x = -0.8 * subT;
-        if (this.swordGroup) {
-          this.swordGroup.rotation.x = 1.35 * subT;
-          this.swordGroup.position.z = 0.1 - 0.18 * subT;
-        }
+        this.rightArm.rotation.x = -0.8 * subT;
+        this.swordGroup.rotation.x = 1.35 * subT;
+        this.swordGroup.position.z = 0.1 - 0.18 * subT;
       } else {
         this.modelGroup.rotation.x = -0.28 * subT;
-        if (this.rightArm) {
-          this.rightArm.rotation.x = -1.8 * subT;
-          this.rightArm.position.y = 0.42 + 0.25 * subT;
-        }
-        if (this.swordGroup) {
-          this.swordGroup.rotation.x = -1.9 * subT;
-          this.swordGroup.position.y = 0.35 + 0.35 * subT;
-        }
+        this.rightArm.rotation.x = -1.8 * subT;
+        this.rightArm.position.y = 0.42 + 0.25 * subT;
+        this.swordGroup.rotation.x = -1.9 * subT;
+        this.swordGroup.position.y = 0.35 + 0.35 * subT;
       }
 
       if (subT < 1) {
@@ -918,70 +830,46 @@ export class CharacterMesh {
             if (fromReadyPose) {
               this.modelGroup.position.y = -0.04;
               this.modelGroup.rotation.x = 0.16 - 0.20 * subT;
-              if (this.rightArm) {
-                this.rightArm.rotation.x = -0.7 - 0.2 * subT;
-                this.rightArm.position.set(0.24, 0.42, -0.08);
-              }
-              if (this.swordGroup) {
-                this.swordGroup.rotation.x = 1.4;
-                this.swordGroup.position.set(0.24, 0.40, 0.06 - 0.14 * subT);
-              }
+              this.rightArm.rotation.x = -0.7 - 0.2 * subT;
+              this.rightArm.position.set(0.24, 0.42, -0.08);
+              this.swordGroup.rotation.x = 1.4;
+              this.swordGroup.position.set(0.24, 0.40, 0.06 - 0.14 * subT);
             } else {
               this.modelGroup.rotation.x = -0.15 * subT;
-              if (this.rightArm) this.rightArm.rotation.x = -0.8 * subT;
-              if (this.swordGroup) {
-                this.swordGroup.rotation.x = 1.35 * subT;
-                this.swordGroup.position.z = 0.1 - 0.18 * subT;
-              }
+              this.rightArm.rotation.x = -0.8 * subT;
+              this.swordGroup.rotation.x = 1.35 * subT;
+              this.swordGroup.position.z = 0.1 - 0.18 * subT;
             }
+          } else if (fromReadyPose) {
+            this.modelGroup.position.y = 0.02;
+            this.modelGroup.rotation.x = -0.20 - 0.10 * subT;
+            this.rightArm.rotation.x = -1.6 - 0.25 * subT;
+            this.rightArm.position.set(0.22, 0.62 + 0.05 * subT, 0.04);
+            this.swordGroup.rotation.x = -1.8 - 0.15 * subT;
+            this.swordGroup.position.set(0.22, 0.65 + 0.05 * subT, 0);
           } else {
-            if (fromReadyPose) {
-              this.modelGroup.position.y = 0.02;
-              this.modelGroup.rotation.x = -0.20 - 0.10 * subT;
-              if (this.rightArm) {
-                this.rightArm.rotation.x = -1.6 - 0.25 * subT;
-                this.rightArm.position.set(0.22, 0.62 + 0.05 * subT, 0.04);
-              }
-              if (this.swordGroup) {
-                this.swordGroup.rotation.x = -1.8 - 0.15 * subT;
-                this.swordGroup.position.set(0.22, 0.65 + 0.05 * subT, 0);
-              }
-            } else {
-              this.modelGroup.rotation.x = -0.28 * subT;
-              if (this.rightArm) {
-                this.rightArm.rotation.x = -1.8 * subT;
-                this.rightArm.position.y = 0.42 + 0.25 * subT;
-              }
-              if (this.swordGroup) {
-                this.swordGroup.rotation.x = -1.9 * subT;
-                this.swordGroup.position.y = 0.35 + 0.35 * subT;
-              }
-            }
+            this.modelGroup.rotation.x = -0.28 * subT;
+            this.rightArm.rotation.x = -1.8 * subT;
+            this.rightArm.position.y = 0.42 + 0.25 * subT;
+            this.swordGroup.rotation.x = -1.9 * subT;
+            this.swordGroup.position.y = 0.35 + 0.35 * subT;
           }
         } else if (elapsed < impactMs) {
           const subT = swingMs > 0 ? (elapsed - raiseMs) / swingMs : 1;
           if (isFast) {
             this.modelGroup.position.y = 0;
             this.modelGroup.rotation.x = -0.04 + 0.40 * subT;
-            if (this.rightArm) {
-              this.rightArm.position.set(0.24, 0.42, 0);
-              this.rightArm.rotation.x = -0.9 + 1.65 * subT;
-            }
-            if (this.swordGroup) {
-              this.swordGroup.rotation.x = 1.55;
-              this.swordGroup.position.set(0.24, 0.38, -0.08 + 0.44 * subT);
-            }
+            this.rightArm.position.set(0.24, 0.42, 0);
+            this.rightArm.rotation.x = -0.9 + 1.65 * subT;
+            this.swordGroup.rotation.x = 1.55;
+            this.swordGroup.position.set(0.24, 0.38, -0.08 + 0.44 * subT);
           } else {
             this.modelGroup.position.y = 0;
             this.modelGroup.rotation.x = -0.30 + 0.70 * subT;
-            if (this.rightArm) {
-              this.rightArm.rotation.x = -1.85 + 2.45 * subT;
-              this.rightArm.position.set(0.22, 0.67 - 0.35 * subT, 0);
-            }
-            if (this.swordGroup) {
-              this.swordGroup.rotation.x = -1.95 + 2.75 * subT;
-              this.swordGroup.position.set(0.22, 0.70 - 0.45 * subT, 0.1);
-            }
+            this.rightArm.rotation.x = -1.85 + 2.45 * subT;
+            this.rightArm.position.set(0.22, 0.67 - 0.35 * subT, 0);
+            this.swordGroup.rotation.x = -1.95 + 2.75 * subT;
+            this.swordGroup.position.set(0.22, 0.70 - 0.45 * subT, 0.1);
           }
         } else if (elapsed < impactMs + holdMs) {
           if (!executed) {
@@ -990,21 +878,15 @@ export class CharacterMesh {
           }
           if (isFast) {
             this.modelGroup.rotation.x = 0.36;
-            if (this.rightArm) this.rightArm.rotation.x = 0.75;
-            if (this.swordGroup) {
-              this.swordGroup.rotation.x = 1.55;
-              this.swordGroup.position.set(0.24, 0.38, 0.36);
-            }
+            this.rightArm.rotation.x = 0.75;
+            this.swordGroup.rotation.x = 1.55;
+            this.swordGroup.position.set(0.24, 0.38, 0.36);
           } else {
             this.modelGroup.rotation.x = 0.40;
-            if (this.rightArm) {
-              this.rightArm.rotation.x = 0.60;
-              this.rightArm.position.set(0.22, 0.32, 0);
-            }
-            if (this.swordGroup) {
-              this.swordGroup.rotation.x = 0.80;
-              this.swordGroup.position.set(0.22, 0.25, 0.1);
-            }
+            this.rightArm.rotation.x = 0.60;
+            this.rightArm.position.set(0.22, 0.32, 0);
+            this.swordGroup.rotation.x = 0.80;
+            this.swordGroup.position.set(0.22, 0.25, 0.1);
           }
         } else {
           if (!executed) {
@@ -1014,21 +896,15 @@ export class CharacterMesh {
           const subT = Math.min(1, (elapsed - impactMs - holdMs) / recoverMs);
           if (isFast) {
             this.modelGroup.rotation.x = 0.36 * (1 - subT);
-            if (this.rightArm) this.rightArm.rotation.x = 0.75 * (1 - subT);
-            if (this.swordGroup) {
-              this.swordGroup.rotation.x = 1.55 * (1 - subT);
-              this.swordGroup.position.z = 0.36 - 0.26 * subT;
-            }
+            this.rightArm.rotation.x = 0.75 * (1 - subT);
+            this.swordGroup.rotation.x = 1.55 * (1 - subT);
+            this.swordGroup.position.z = 0.36 - 0.26 * subT;
           } else {
             this.modelGroup.rotation.x = 0.40 * (1 - subT);
-            if (this.rightArm) {
-              this.rightArm.rotation.x = 0.60 * (1 - subT);
-              this.rightArm.position.set(0.24, 0.32 + 0.1 * subT, 0);
-            }
-            if (this.swordGroup) {
-              this.swordGroup.rotation.x = 0.80 * (1 - subT);
-              this.swordGroup.position.set(0.24, 0.25 + 0.1 * subT, 0.1);
-            }
+            this.rightArm.rotation.x = 0.60 * (1 - subT);
+            this.rightArm.position.set(0.24, 0.32 + 0.1 * subT, 0);
+            this.swordGroup.rotation.x = 0.80 * (1 - subT);
+            this.swordGroup.position.set(0.24, 0.25 + 0.1 * subT, 0.1);
           }
         }
 
@@ -1044,17 +920,14 @@ export class CharacterMesh {
     });
   }
 
-  // Two-Stage Fast Strike: Crisp 0.15s Wind-up pull-back, then 0.05s Lightning Jab execution
   public animateFastStrike(onExecute?: () => void): Promise<void> {
     return this.animateStrikeAt(true, 120, false, onExecute);
   }
 
-  // Two-Stage Heavy Strike: Dramatic 0.35s Overhead Wind-up, then 0.15s Crashing Slam execution
   public animateHeavyStrike(onExecute?: () => void): Promise<void> {
     return this.animateStrikeAt(false, 250, false, onExecute);
   }
 
-  // General strike animation dispatch
   public animateStrike(isFast = false, onExecute?: () => void): Promise<void> {
     if (isFast) {
       return this.animateFastStrike(onExecute);
@@ -1067,7 +940,6 @@ export class CharacterMesh {
   public animateBlock(onExecute?: () => void): Promise<void> {
     const token = ++this.animToken;
     return new Promise((resolve) => {
-      if (!this.shieldMesh) return resolve();
       const origZ = 0.08;
       const startTime = performance.now();
       const duration = 280;
@@ -1147,8 +1019,6 @@ export class CharacterMesh {
     this.overheadGroup.visible = false;
     this.auraMesh.visible = false;
     this.staggerRingMesh.visible = false;
-    if (this.telegraphMesh) {
-      this.telegraphMesh.visible = false;
-    }
+    this.telegraphMesh.visible = false;
   }
 }

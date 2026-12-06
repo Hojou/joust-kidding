@@ -51,39 +51,53 @@ wss.on('connection', (ws: WebSocket) => {
     console.warn(`[Client WS Error] (Player: ${myPlayerId || 'unknown'}):`, err.message);
   });
 
-  ws.on('message', (data: string) => {
+  ws.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
     try {
-      const msg: ClientMessage = JSON.parse(data.toString());
+      const text = Buffer.isBuffer(data)
+        ? data.toString()
+        : Array.isArray(data)
+        ? Buffer.concat(data).toString()
+        : Buffer.from(data).toString();
+      const msg: ClientMessage = JSON.parse(text);
 
-      if (msg.type === 'join') {
-        myPlayerId = defaultRoom.addPlayer(ws, msg.playerName);
-        ws.send(JSON.stringify({ type: 'welcome', playerId: myPlayerId }));
-        sendProtocolPing();
-      } else if (msg.type === 'lock_in') {
-        if (myPlayerId) {
-          defaultRoom.handleLockIn(myPlayerId, msg.action);
-        }
-      } else if (msg.type === 'cancel_action') {
-        if (myPlayerId) {
-          defaultRoom.handleCancel(myPlayerId);
-        }
-      } else if (msg.type === 'set_timing_preset') {
-        defaultRoom.setTimingPreset(msg.preset);
-      } else if (msg.type === 'ping') {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(
-            JSON.stringify({
-              type: 'pong',
-              clientTime: msg.clientTime,
-              serverTime: Date.now(),
-              rttMs: myPlayerId ? defaultRoom.getPlayerRtt(myPlayerId) : undefined,
-            })
-          );
-        }
-      } else if (msg.type === 'add_bot') {
-        defaultRoom.addBot(msg.isDummy ?? false);
-      } else if (msg.type === 'start_round') {
-        defaultRoom.startRound();
+      // msg is untrusted JSON: an unknown `type` matches no case and is ignored.
+      switch (msg.type) {
+        case 'join':
+          myPlayerId = defaultRoom.addPlayer(ws, msg.playerName);
+          ws.send(JSON.stringify({ type: 'welcome', playerId: myPlayerId }));
+          sendProtocolPing();
+          break;
+        case 'lock_in':
+          if (myPlayerId) {
+            defaultRoom.handleLockIn(myPlayerId, msg.action);
+          }
+          break;
+        case 'cancel_action':
+          if (myPlayerId) {
+            defaultRoom.handleCancel(myPlayerId);
+          }
+          break;
+        case 'set_timing_preset':
+          defaultRoom.setTimingPreset(msg.preset);
+          break;
+        case 'ping':
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(
+              JSON.stringify({
+                type: 'pong',
+                clientTime: msg.clientTime,
+                serverTime: Date.now(),
+                rttMs: myPlayerId ? defaultRoom.getPlayerRtt(myPlayerId) : undefined,
+              })
+            );
+          }
+          break;
+        case 'add_bot':
+          defaultRoom.addBot(msg.isDummy ?? false);
+          break;
+        case 'start_round':
+          defaultRoom.startRound();
+          break;
       }
     } catch (err) {
       console.error('Failed to parse client message:', err);

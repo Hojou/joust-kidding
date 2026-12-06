@@ -12,19 +12,6 @@ function resolveNpmSpawn(args) {
   return { command: 'npm', args };
 }
 
-// Ensure @game/shared dist/ is built before starting server and client watchers
-const sharedBuild = resolveNpmSpawn(['--workspace=@game/shared', 'run', 'build']);
-const buildResult = spawnSync(sharedBuild.command, sharedBuild.args, {
-  stdio: ['ignore', 'inherit', 'inherit'],
-});
-if (buildResult.error) {
-  console.error('[dev] Failed to build @game/shared:', buildResult.error);
-  process.exit(1);
-}
-if (buildResult.status !== 0) {
-  process.exit(buildResult.status ?? 1);
-}
-
 const commands = [
   { name: 'server', args: ['--workspace=@game/server', 'run', 'dev'] },
   { name: 'client', args: ['--workspace=@game/client', 'run', 'dev'] },
@@ -36,8 +23,8 @@ const children = commands.map(({ name, args }) => {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
-  child.stdout?.pipe(process.stdout, { end: false });
-  child.stderr?.pipe(process.stderr, { end: false });
+  child.stdout.pipe(process.stdout, { end: false });
+  child.stderr.pipe(process.stderr, { end: false });
 
   child.on('error', (err) => {
     console.error(`[dev:${name}] failed to start:`, err);

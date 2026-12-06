@@ -1,4 +1,5 @@
 import { Combatant, Direction, PhaseType, TimingConfig } from '@game/shared';
+import { requireElement } from './dom.js';
 
 export interface HudCallbacks {
   onActionSelect: (actionId: string) => void;
@@ -41,53 +42,53 @@ export class HudManager {
   public selectedDirection: Direction = 'STAY';
 
   constructor(callbacks: HudCallbacks) {
-    this.turnDisplay = document.getElementById('turn-display')!;
-    this.timeDisplay = document.getElementById('time-display')!;
-    this.phaseDisplay = document.getElementById('phase-display')!;
-    this.committedBadge = document.getElementById('committed-badge')!;
-    this.eventTicker = document.getElementById('event-ticker')!;
-    this.pacingBarFill = document.getElementById('pacing-bar-fill')!;
-    this.hudPing = document.getElementById('hud-ping')!;
-    this.btnPace = document.getElementById('btn-pace')!;
+    this.turnDisplay = requireElement('turn-display');
+    this.timeDisplay = requireElement('time-display');
+    this.phaseDisplay = requireElement('phase-display');
+    this.committedBadge = requireElement('committed-badge');
+    this.eventTicker = requireElement('event-ticker');
+    this.pacingBarFill = requireElement('pacing-bar-fill');
+    this.hudPing = requireElement('hud-ping');
+    this.btnPace = requireElement('btn-pace');
 
     // Action Slots
-    this.slotStep = document.getElementById('slot-step')!;
-    this.slotStrikeFast = document.getElementById('slot-strike-fast')!;
-    this.slotStrikeHeavy = document.getElementById('slot-strike-heavy')!;
-    this.slotBlock = document.getElementById('slot-block')!;
-    this.slotCancel = document.getElementById('slot-cancel')!;
+    this.slotStep = requireElement('slot-step');
+    this.slotStrikeFast = requireElement('slot-strike-fast');
+    this.slotStrikeHeavy = requireElement('slot-strike-heavy');
+    this.slotBlock = requireElement('slot-block');
+    this.slotCancel = requireElement('slot-cancel');
 
     // Health & Danger elements
-    this.playerVitalityCard = document.getElementById('player-vitality-card')!;
-    this.hudPlayerName = document.getElementById('hud-player-name')!;
-    this.hudHpCurr = document.getElementById('hud-hp-curr')!;
-    this.hudHpMax = document.getElementById('hud-hp-max')!;
-    this.hudHpNumber = document.getElementById('hud-hp-number')!;
-    this.hudHpFill = document.getElementById('hud-hp-fill')!;
-    this.hudTacticalStatus = document.getElementById('hud-tactical-status')!;
-    this.hudHitsRemaining = document.getElementById('hud-hits-remaining')!;
-    this.dangerVignette = document.getElementById('danger-vignette')!;
-    this.criticalRetreatAlert = document.getElementById('critical-retreat-alert')!;
-    this.rosterList = document.getElementById('roster-list')!;
+    this.playerVitalityCard = requireElement('player-vitality-card');
+    this.hudPlayerName = requireElement('hud-player-name');
+    this.hudHpCurr = requireElement('hud-hp-curr');
+    this.hudHpMax = requireElement('hud-hp-max');
+    this.hudHpNumber = requireElement('hud-hp-number');
+    this.hudHpFill = requireElement('hud-hp-fill');
+    this.hudTacticalStatus = requireElement('hud-tactical-status');
+    this.hudHitsRemaining = requireElement('hud-hits-remaining');
+    this.dangerVignette = requireElement('danger-vignette');
+    this.criticalRetreatAlert = requireElement('critical-retreat-alert');
+    this.rosterList = requireElement('roster-list');
 
     // Action Slot clicks
-    this.slotStep?.addEventListener('click', () => {
+    this.slotStep.addEventListener('click', () => {
       this.setAction('step');
       callbacks.onActionSelect('step');
     });
-    this.slotStrikeFast?.addEventListener('click', () => {
+    this.slotStrikeFast.addEventListener('click', () => {
       this.setAction('strike_fast');
       callbacks.onActionSelect('strike_fast');
     });
-    this.slotStrikeHeavy?.addEventListener('click', () => {
+    this.slotStrikeHeavy.addEventListener('click', () => {
       this.setAction('strike_heavy');
       callbacks.onActionSelect('strike_heavy');
     });
-    this.slotBlock?.addEventListener('click', () => {
+    this.slotBlock.addEventListener('click', () => {
       this.setAction('block');
       callbacks.onActionSelect('block');
     });
-    this.slotCancel?.addEventListener('click', () => {
+    this.slotCancel.addEventListener('click', () => {
       this.resetSelection();
       callbacks.onCancel();
     });
@@ -95,37 +96,31 @@ export class HudManager {
     // Direction buttons
     const dirs: Direction[] = ['N', 'S', 'E', 'W', 'STAY'];
     for (const d of dirs) {
-      const btn = document.getElementById(`d-${d}`);
-      if (btn) {
-        btn.addEventListener('click', () => {
-          this.setDirection(d);
-          callbacks.onDirectionSelect(d);
-        });
-      }
+      const btn = requireElement(`d-${d}`);
+      btn.addEventListener('click', () => {
+        this.setDirection(d);
+        callbacks.onDirectionSelect(d);
+      });
     }
 
     // Top buttons
-    this.btnPace?.addEventListener('click', () => {
+    this.btnPace.addEventListener('click', () => {
       callbacks.onTogglePace();
     });
-    document.getElementById('btn-add-dummy')?.addEventListener('click', () => {
+    requireElement('btn-add-dummy').addEventListener('click', () => {
       callbacks.onAddBot(true);
     });
-    document.getElementById('btn-add-bot')?.addEventListener('click', () => {
+    requireElement('btn-add-bot').addEventListener('click', () => {
       callbacks.onAddBot(false);
     });
-    document.getElementById('btn-restart')!.addEventListener('click', () => {
+    requireElement('btn-restart').addEventListener('click', () => {
       callbacks.onRestart();
     });
 
     // Two-Handed Keyboard Shortcuts
-    // Left Hand: WASD / Arrow Keys (Direction & Facing)
-    // Right Hand: J/K/L or U/I/O or 1/2/3 (Action Modifiers)
-    // Cancel: Space / P / Escape
     window.addEventListener('keydown', (e) => {
       const key = e.key.toLowerCase();
 
-      // Directions (Left hand)
       if (e.key === 'ArrowUp' || key === 'w') {
         this.setDirection('N');
         callbacks.onDirectionSelect('N');
@@ -138,10 +133,7 @@ export class HudManager {
       } else if (e.key === 'ArrowRight' || key === 'd') {
         this.setDirection('E');
         callbacks.onDirectionSelect('E');
-      }
-
-      // Actions (Right hand home-row)
-      else if (key === 'j' || key === 'u' || e.key === '1') {
+      } else if (key === 'j' || key === 'u' || e.key === '1') {
         this.setAction('strike_fast');
         callbacks.onActionSelect('strike_fast');
       } else if (key === 'k' || key === 'i' || e.key === '2') {
@@ -150,10 +142,7 @@ export class HudManager {
       } else if (key === 'l' || key === 'o' || e.key === '3') {
         this.setAction('block');
         callbacks.onActionSelect('block');
-      }
-
-      // Cancel
-      else if (e.key === ' ' || key === 'p' || e.key === 'Escape') {
+      } else if (e.key === ' ' || key === 'p' || e.key === 'Escape') {
         e.preventDefault();
         this.resetSelection();
         callbacks.onCancel();
@@ -169,7 +158,6 @@ export class HudManager {
   }
 
   public updatePing(rttMs: number) {
-    if (!this.hudPing) return;
     const rounded = Math.max(0, Math.round(rttMs));
     this.hudPing.textContent = `• ${rounded}ms`;
     if (rounded <= 80) {
@@ -181,8 +169,7 @@ export class HudManager {
     }
   }
 
-  public updateTimingConfig(config?: TimingConfig) {
-    if (!config || !this.btnPace) return;
+  public updateTimingConfig(config: TimingConfig) {
     const maxSec = (config.maxPlanningMs / 1000).toFixed(1);
     if (config.preset === 'blitz') {
       this.btnPace.textContent = `🔥 Pace: Blitz (${maxSec}s)`;
@@ -194,7 +181,7 @@ export class HudManager {
   }
 
   public updateCombatants(combatants: Record<string, Combatant>, myPlayerId: string | null) {
-    const me = myPlayerId ? combatants[myPlayerId] : null;
+    const me = myPlayerId ? combatants[myPlayerId] : undefined;
 
     if (me) {
       const advBonus = (me.advantageBonus ?? 0.10).toFixed(2);
@@ -252,7 +239,6 @@ export class HudManager {
       }
     }
 
-    // Update arena combatants roster
     this.updateRoster(combatants, myPlayerId);
   }
 
@@ -306,20 +292,18 @@ export class HudManager {
 
   public setAction(actionId: string) {
     this.selectedAction = actionId;
-    this.slotStep?.classList.toggle('selected', actionId === 'step');
-    this.slotStrikeFast?.classList.toggle('selected', actionId === 'strike_fast');
-    this.slotStrikeHeavy?.classList.toggle('selected', actionId === 'strike_heavy');
-    this.slotBlock?.classList.toggle('selected', actionId === 'block');
+    this.slotStep.classList.toggle('selected', actionId === 'step');
+    this.slotStrikeFast.classList.toggle('selected', actionId === 'strike_fast');
+    this.slotStrikeHeavy.classList.toggle('selected', actionId === 'strike_heavy');
+    this.slotBlock.classList.toggle('selected', actionId === 'block');
   }
 
   public setDirection(dir: Direction) {
     this.selectedDirection = dir;
     const dirs: Direction[] = ['N', 'S', 'E', 'W', 'STAY'];
     for (const d of dirs) {
-      const btn = document.getElementById(`d-${d}`);
-      if (btn) {
-        btn.classList.toggle('active', d === dir);
-      }
+      const btn = requireElement(`d-${d}`);
+      btn.classList.toggle('active', d === dir);
     }
   }
 
@@ -330,15 +314,11 @@ export class HudManager {
     if (phase === 'planning') {
       this.phaseDisplay.textContent = combatantCount === 1 ? 'SOLO PRACTICE (PLANNING)' : 'PLANNING PHASE';
       this.phaseDisplay.className = 'phase-tag';
-      if (this.pacingBarFill) {
-        this.pacingBarFill.classList.remove('resolution');
-      }
+      this.pacingBarFill.classList.remove('resolution');
     } else if (phase === 'resolution') {
       this.phaseDisplay.textContent = combatantCount === 1 ? 'RESOLVING ACTION...' : 'RESOLVING COMBAT...';
       this.phaseDisplay.className = 'phase-tag resolution';
-      if (this.pacingBarFill) {
-        this.pacingBarFill.classList.add('resolution');
-      }
+      this.pacingBarFill.classList.add('resolution');
     } else if (phase === 'round_over') {
       this.phaseDisplay.textContent = 'ROUND OVER';
       this.phaseDisplay.className = 'phase-tag resolution';
@@ -349,12 +329,8 @@ export class HudManager {
   }
 
   public updateSmoothTimer(ratio: number, secondsRemaining: number) {
-    if (this.pacingBarFill) {
-      this.pacingBarFill.style.width = `${Math.max(0, Math.min(100, ratio * 100))}%`;
-    }
-    if (this.timeDisplay) {
-      this.timeDisplay.textContent = `${Math.max(0, secondsRemaining).toFixed(1)}s`;
-    }
+    this.pacingBarFill.style.width = `${Math.max(0, Math.min(100, ratio * 100))}%`;
+    this.timeDisplay.textContent = `${Math.max(0, secondsRemaining).toFixed(1)}s`;
   }
 
   public setCommitted(committed: boolean, actionSummary?: string) {
@@ -373,8 +349,8 @@ export class HudManager {
     el.textContent = msg;
     this.eventTicker.prepend(el);
 
-    if (this.eventTicker.children.length > 5) {
-      this.eventTicker.removeChild(this.eventTicker.lastChild!);
+    if (this.eventTicker.children.length > 5 && this.eventTicker.lastChild) {
+      this.eventTicker.removeChild(this.eventTicker.lastChild);
     }
   }
 }

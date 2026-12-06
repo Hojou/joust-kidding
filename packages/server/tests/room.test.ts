@@ -82,7 +82,7 @@ describe('GameRoom Adaptive Early Resolution & RTT-Fair Deadlines', () => {
     const resMsg = sockA.messages.find((m) => m.type === 'resolution_results');
     expect(resMsg?.type).toBe('resolution_results');
     if (resMsg?.type === 'resolution_results') {
-      expect(resMsg.results.scheduledActions?.[pA].actionId).toBe('strike_heavy');
+      expect(resMsg.results.scheduledActions?.[pA]?.actionId).toBe('strike_heavy');
     }
   });
 
@@ -149,9 +149,9 @@ describe('GameRoom Adaptive Early Resolution & RTT-Fair Deadlines', () => {
     expect(resMsg?.type).toBe('resolution_results');
     if (resMsg?.type === 'resolution_results') {
       // DK's late packet was rejected so DK defaulted to step STAY; IN's packet was accepted
-      expect(resMsg.results.scheduledActions?.[dk].actionId).toBe('step');
-      expect(resMsg.results.scheduledActions?.[dk].direction).toBe('STAY');
-      expect(resMsg.results.scheduledActions?.[india].actionId).toBe('strike_fast');
+      expect(resMsg.results.scheduledActions?.[dk]?.actionId).toBe('step');
+      expect(resMsg.results.scheduledActions?.[dk]?.direction).toBe('STAY');
+      expect(resMsg.results.scheduledActions?.[india]?.actionId).toBe('strike_fast');
     }
   });
 

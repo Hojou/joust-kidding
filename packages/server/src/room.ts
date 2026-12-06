@@ -92,7 +92,8 @@ export class GameRoom {
 
     // If a high-RTT measurement arrives during an active planning window, extend hard deadline fairly
     if (this.phase === 'planning' && !this.isResolving) {
-      const newHardDeadline = this.planningStartTime + this.timing.maxPlanningMs + this.computeRoomGraceMs();
+      const newHardDeadline =
+        this.planningStartTime + this.timing.maxPlanningMs + this.computeRoomGraceMs();
       if (newHardDeadline > this.hardDeadlineAt) {
         this.hardDeadlineAt = newHardDeadline;
         if (this.hardDeadlineTimeout) {
@@ -109,9 +110,7 @@ export class GameRoom {
   }
 
   public setTimingPreset(preset: TimingPreset): void {
-    const nextConfig = TIMING_PRESETS[preset];
-    if (!nextConfig) return;
-    this.timing = { ...nextConfig };
+    this.timing = { ...TIMING_PRESETS[preset] };
     this.syncState();
   }
 
@@ -149,7 +148,7 @@ export class GameRoom {
     const existingCount = Object.keys(this.combatants).length;
     const spawn = this.findFreeSpawn(STARTING_SPAWNS, occupied);
 
-    this.combatants[playerId] = {
+    const combatant: Combatant = {
       id: playerId,
       name: playerName || `Warrior ${existingCount + 1}`,
       classId: WARRIOR_CLASS.id,
@@ -161,6 +160,7 @@ export class GameRoom {
       isAlive: true,
       isBot: false,
     };
+    this.combatants[playerId] = combatant;
 
     // Give a newly joined player breathing room if a planning phase is already underway
     if (this.phase === 'planning' && this.earlyResolveTimeout) {
@@ -171,7 +171,7 @@ export class GameRoom {
     this.broadcast({
       type: 'player_joined',
       playerId,
-      name: this.combatants[playerId].name,
+      name: combatant.name,
     });
 
     this.syncState();
@@ -210,7 +210,7 @@ export class GameRoom {
         ];
     const spawn = this.findFreeSpawn(candidateSpawns, occupied);
 
-    this.combatants[botId] = {
+    const botCombatant: Combatant = {
       id: botId,
       name: isDummy ? `Training Dummy ${botNum}` : `Sparring Bot ${botNum}`,
       classId: WARRIOR_CLASS.id,
@@ -223,12 +223,13 @@ export class GameRoom {
       isBot: true,
       isDummy,
     };
+    this.combatants[botId] = botCombatant;
 
     if (this.phase === 'planning') {
       this.queuedActions[botId] = isDummy
         ? { combatantId: botId, actionId: 'step', direction: 'STAY' }
         : decideBotAction(
-            this.combatants[botId],
+            botCombatant,
             this.combatants,
             this.gridWidth,
             this.gridHeight
@@ -358,8 +359,7 @@ export class GameRoom {
     const dummies = allCombatants.filter((c) => c.isDummy);
 
     // Reset health, status, and non-overlapping spawns
-    for (let i = 0; i < nonDummies.length; i++) {
-      const c = nonDummies[i];
+    for (const [i, c] of nonDummies.entries()) {
       c.health = c.maxHealth;
       c.isAlive = true;
       c.hasAdvantage = false;
@@ -367,8 +367,8 @@ export class GameRoom {
       c.advantageBonus = undefined;
       c.staggerPenalty = undefined;
 
-      const preferred =
-        i < STARTING_SPAWNS.length ? [STARTING_SPAWNS[i], ...STARTING_SPAWNS] : STARTING_SPAWNS;
+      const slot = STARTING_SPAWNS[i];
+      const preferred = slot ? [slot, ...STARTING_SPAWNS] : STARTING_SPAWNS;
       const spawn = this.findFreeSpawn(preferred, occupied);
       occupied.add(`${spawn.pos.x},${spawn.pos.y}`);
       c.position = spawn.pos;

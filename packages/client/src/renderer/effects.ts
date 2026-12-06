@@ -1,5 +1,6 @@
 import { CombatBadgeType } from '@game/shared';
 import * as THREE from 'three';
+import { roundRectPath } from './canvas.js';
 
 export class EffectsManager {
   private scene: THREE.Scene;
@@ -56,11 +57,7 @@ export class EffectsManager {
     // Pill background
     ctx.save();
     ctx.beginPath();
-    if (ctx.roundRect) {
-      ctx.roundRect(8, 8, 240, 64, 16);
-    } else {
-      ctx.rect(8, 8, 240, 64);
-    }
+    roundRectPath(ctx, 8, 8, 240, 64, 16);
     ctx.fillStyle = bgColor;
     ctx.strokeStyle = borderColor;
     ctx.lineWidth = 4;
@@ -180,7 +177,8 @@ export class EffectsManager {
       );
     }
 
-    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const positionAttr = new THREE.BufferAttribute(positions, 3);
+    geom.setAttribute('position', positionAttr);
     const mat = new THREE.PointsMaterial({
       color: 0xf59e0b,
       size: 0.15,
@@ -198,14 +196,16 @@ export class EffectsManager {
       const elapsed = time - startTime;
       const t = Math.min(1, elapsed / duration);
 
-      const posArr = geom.attributes.position.array as Float32Array;
-      for (let i = 0; i < particleCount; i++) {
-        posArr[i * 3] += velocities[i].x;
-        posArr[i * 3 + 1] += velocities[i].y;
-        posArr[i * 3 + 2] += velocities[i].z;
-        velocities[i].y -= 0.003; // gravity
+      for (const [i, v] of velocities.entries()) {
+        positionAttr.setXYZ(
+          i,
+          positionAttr.getX(i) + v.x,
+          positionAttr.getY(i) + v.y,
+          positionAttr.getZ(i) + v.z
+        );
+        v.y -= 0.003; // gravity
       }
-      geom.attributes.position.needsUpdate = true;
+      positionAttr.needsUpdate = true;
       mat.opacity = 1 - t;
 
       if (t < 1) {

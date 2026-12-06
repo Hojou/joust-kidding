@@ -11,9 +11,11 @@
     "isolatedModules": true,
     "noEmit": true,
     "strict": true,
+    "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    "customConditions": ["@game/source"]
   },
   "include": ["src"]
 }
