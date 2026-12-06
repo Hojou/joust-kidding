@@ -118,7 +118,9 @@ test('page.clock controls the client timer', async ({ page }, info) => {
   const before = await page.evaluate(() => ({ perf: performance.now(), date: Date.now() }));
 
   // Pause: the HUD timer (driven by rAF + performance.now) must freeze.
-  await page.clock.pauseAt(before.date + 100);
+  // pauseAt jumps forward to the target and pauses there; a target already in the page's past throws
+  // ("Cannot fast-forward to the past"), which happened on slow CI with a +100ms margin.
+  await page.clock.pauseAt(before.date + 1000);
   const frozen1 = await page.locator('#time-display').textContent();
   await page.waitForTimeout(1000);
   const frozen2 = await page.locator('#time-display').textContent();
