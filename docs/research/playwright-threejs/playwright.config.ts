@@ -9,6 +9,7 @@ const repo = path.resolve(here, '../../..');
 
 export default defineConfig({
   testDir: '.',
+  testMatch: 'spike.spec.ts',
   // One game server holds one room: tests that join players must not run in parallel against it.
   workers: 1,
   fullyParallel: false,
@@ -26,6 +27,8 @@ export default defineConfig({
     { name: 'shell', use: { ...devices['Desktop Chrome'] } },
     // Opt-in "new headless": the full Chromium build running headless.
     { name: 'new-headless', use: { ...devices['Desktop Chrome'], channel: 'chromium' } },
+    // Same as `shell` at a quarter of the pixels, to see how software-rendering cost scales.
+    { name: 'shell-small', use: { ...devices['Desktop Chrome'], viewport: { width: 640, height: 360 } } },
   ],
   webServer: [
     {

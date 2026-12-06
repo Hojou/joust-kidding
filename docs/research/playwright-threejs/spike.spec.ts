@@ -125,7 +125,8 @@ test('page.clock controls the client timer', async ({ page }, info) => {
   await page.waitForTimeout(1000);
   const frozen2 = await page.locator('#time-display').textContent();
 
-  // runFor fires every timer and rAF callback in the window; time how long that costs with WebGL rendering.
+  // runFor fires every timer and rAF callback in the window (one rAF per 16ms of fake time), and each
+  // rAF renders a WebGL frame. On CI SwiftShader that cost made runFor(10s) exceed the 30s test timeout.
   const r0 = Date.now();
   const rafCount = await page.evaluate(() => {
     (window as unknown as { __raf: number }).__raf = 0;
@@ -136,7 +137,7 @@ test('page.clock controls the client timer', async ({ page }, info) => {
     requestAnimationFrame(tick);
     return 0;
   });
-  await page.clock.runFor(10_000);
+  await page.clock.runFor(2_000);
   const runForWallMs = Date.now() - r0;
   const after = await page.evaluate(() => ({
     perf: performance.now(),
@@ -153,8 +154,8 @@ test('page.clock controls the client timer', async ({ page }, info) => {
     frozen2,
     perfAdvancedMs: Math.round(after.perf - before.perf),
     dateAdvancedMs: after.date - before.date,
-    rafCallbacksIn10sFake: after.raf - rafCount,
-    runFor10sWallMs: runForWallMs,
+    rafCallbacksIn2sFake: after.raf - rafCount,
+    runFor2sWallMs: runForWallMs,
     fastForward60sWallMs: fastForwardWallMs,
   };
   console.log(`[${info.project.name}] clock`, JSON.stringify(result));
@@ -163,5 +164,5 @@ test('page.clock controls the client timer', async ({ page }, info) => {
   await watch.attach(info);
 
   expect(frozen1).toBe(frozen2);
-  expect(after.perf - before.perf).toBeGreaterThanOrEqual(10_000);
+  expect(after.perf - before.perf).toBeGreaterThanOrEqual(2_000);
 });
