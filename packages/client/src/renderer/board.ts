@@ -3,8 +3,8 @@ import * as THREE from 'three';
 export class BoardRenderer {
   public group: THREE.Group;
   public tileMeshes: THREE.Mesh[][] = [];
-  private width: number;
-  private height: number;
+  public readonly width: number;
+  public readonly height: number;
 
   constructor(scene: THREE.Scene, width = 7, height = 7) {
     this.width = width;

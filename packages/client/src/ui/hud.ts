@@ -1,5 +1,7 @@
-import { Combatant, Direction, PhaseType } from '@game/shared';
+import { Combatant, Direction, HOLD_ACTION, PhaseType } from '@game/shared';
 import { requireElement } from './dom.js';
+
+const DIRECTIONS: Direction[] = ['N', 'S', 'E', 'W'];
 
 export interface HudCallbacks {
   onActionSelect: (actionId: string) => void;
@@ -35,8 +37,9 @@ export class HudManager {
   private criticalRetreatAlert: HTMLElement;
   private rosterList: HTMLElement;
 
-  public selectedAction = 'step';
-  public selectedDirection: Direction = 'STAY';
+  public selectedAction = HOLD_ACTION.id;
+  public selectedDirection: Direction | undefined = undefined;
+  private rejectedFlashTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(callbacks: HudCallbacks) {
     this.turnDisplay = requireElement('turn-display');
@@ -88,9 +91,12 @@ export class HudManager {
       callbacks.onCancel();
     });
 
-    // Direction buttons
-    const dirs: Direction[] = ['N', 'S', 'E', 'W', 'STAY'];
-    for (const d of dirs) {
+    // Direction buttons; the centre one Holds
+    requireElement('d-hold').addEventListener('click', () => {
+      this.resetSelection();
+      callbacks.onCancel();
+    });
+    for (const d of DIRECTIONS) {
       const btn = document.getElementById(`d-${d}`);
       if (btn) {
         btn.addEventListener('click', () => {
@@ -155,10 +161,8 @@ export class HudManager {
   }
 
   public resetSelection() {
-    this.selectedDirection = 'STAY';
-    this.selectedAction = 'step';
-    this.setAction('step');
-    this.setDirection('STAY');
+    this.setAction(HOLD_ACTION.id);
+    this.setDirection(undefined);
   }
 
   public updateCombatants(combatants: Record<string, Combatant>, myPlayerId: string | null) {
@@ -274,15 +278,16 @@ export class HudManager {
     this.slotBlock.classList.toggle('selected', actionId === 'block');
   }
 
-  public setDirection(dir: Direction) {
+  /** Highlights the staged direction; undefined highlights the centre Hold button. */
+  public setDirection(dir: Direction | undefined) {
     this.selectedDirection = dir;
-    const dirs: Direction[] = ['N', 'S', 'E', 'W', 'STAY'];
-    for (const d of dirs) {
+    for (const d of DIRECTIONS) {
       const btn = document.getElementById(`d-${d}`);
       if (btn) {
         btn.classList.toggle('active', d === dir);
       }
     }
+    document.getElementById('d-hold')?.classList.toggle('active', dir === undefined);
   }
 
   public updatePhase(phase: PhaseType, _timeRemaining: number, turnNumber: number, combatantCount = 2) {
@@ -319,6 +324,21 @@ export class HudManager {
       this.committedBadge.textContent = 'AIM WITH WASD / CLICK';
       this.committedBadge.classList.remove('active');
     }
+  }
+
+  /** Briefly shows why a choice was not locked in, then restores the Lock-In badge. */
+  public flashRejected(reason: string) {
+    if (this.rejectedFlashTimer === undefined) {
+      const previousText = this.committedBadge.textContent;
+      const wasActive = this.committedBadge.classList.contains('active');
+      this.rejectedFlashTimer = setTimeout(() => {
+        this.rejectedFlashTimer = undefined;
+        this.committedBadge.textContent = previousText;
+        this.committedBadge.classList.toggle('active', wasActive);
+      }, 1200);
+    }
+    this.committedBadge.textContent = `⛔ ${reason}`;
+    this.committedBadge.classList.remove('active');
   }
 
   public logTicker(msg: string) {

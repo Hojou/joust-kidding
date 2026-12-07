@@ -3,7 +3,7 @@ export interface Position {
   y: number;
 }
 
-export type Direction = 'N' | 'S' | 'E' | 'W' | 'STAY';
+export type Direction = 'N' | 'S' | 'E' | 'W';
 
 export interface ActionDefinition {
   id: string;
@@ -46,12 +46,15 @@ export interface Combatant {
   isStaggered?: boolean;  // Speed delay penalty
 }
 
+/** A combatant's Action for this Combat Cycle. Without a direction, it uses the current Facing. */
 export interface QueuedAction {
   combatantId: string;
   actionId: string;
   direction?: Direction;
-  targetPosition?: Position;
 }
+
+/** The Action a client locks in: always complete, so the server never fills in a direction. */
+export type LockInAction = { actionId: 'hold' } | { actionId: string; direction: Direction };
 
 export type PhaseType = 'waiting' | 'planning' | 'resolution' | 'round_over';
 
@@ -114,7 +117,7 @@ export interface GameState {
 // Client -> Server network messages
 export type ClientMessage = 
   | { type: 'join'; playerName: string; classId?: string }
-  | { type: 'lock_in'; action: QueuedAction }
+  | { type: 'lock_in'; action: LockInAction }
   | { type: 'add_bot'; isDummy?: boolean }
   | { type: 'start_round' };
 

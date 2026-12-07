@@ -1,7 +1,11 @@
 import {
+  ActionChoice,
   Combatant,
   GameState,
+  HOLD_ACTION,
+  LockInAction,
   PhaseType,
+  planAction,
   QueuedAction,
   resolveTurn,
   ServerMessage,
@@ -114,21 +118,7 @@ export class GameRoom {
     };
 
     if (this.phase === 'planning') {
-      if (isDummy) {
-        this.queuedActions[botId] = {
-          combatantId: botId,
-          actionId: 'step',
-          direction: 'STAY',
-        };
-      } else {
-        this.queuedActions[botId] = decideBotAction(
-          this.combatants[botId],
-          this.combatants,
-          this.gridWidth,
-          this.gridHeight
-        );
-      }
-      this.lockedInPlayers.add(botId);
+      this.lockInBotAction(this.combatants[botId]);
     }
 
     this.syncState();
@@ -161,13 +151,38 @@ export class GameRoom {
     }
   }
 
-  public handleLockIn(playerId: string, action: QueuedAction) {
+  public handleLockIn(playerId: string, action: LockInAction) {
     if (this.phase !== 'planning' || this.isResolving) return;
-    this.queuedActions[playerId] = action;
-    this.lockedInPlayers.add(playerId);
+    if (!this.lockIn(playerId, action)) return;
 
     this.syncState();
     // Fixed 3.0s countdown: do not fast-forward early, letting the steady rhythm play out
+  }
+
+  /**
+   * Queues a combatant's Action if it is legal. A rejected Lock-In leaves the previous one
+   * (or Hold, if there was none) in place.
+   */
+  private lockIn(combatantId: string, choice: ActionChoice): boolean {
+    const combatant = this.combatants[combatantId];
+    if (!combatant) return false;
+    const plan = planAction(combatant, choice, { width: this.gridWidth, height: this.gridHeight });
+    if (!plan.ok) {
+      console.warn(`[Room ${this.roomCode}] Rejected Lock-In from ${combatantId}: ${plan.reason}`, choice);
+      return false;
+    }
+    const queued: QueuedAction = { combatantId, actionId: choice.actionId };
+    if (choice.direction) queued.direction = choice.direction;
+    this.queuedActions[combatantId] = queued;
+    this.lockedInPlayers.add(combatantId);
+    return true;
+  }
+
+  private lockInBotAction(bot: Combatant) {
+    const choice = bot.isDummy
+      ? { actionId: HOLD_ACTION.id }
+      : decideBotAction(bot, this.combatants, this.gridWidth, this.gridHeight);
+    this.lockIn(bot.id, choice);
   }
 
   public startRound() {
@@ -218,21 +233,7 @@ export class GameRoom {
     // Pre-decide bot actions
     for (const combatant of Object.values(this.combatants)) {
       if (combatant.isBot && combatant.isAlive) {
-        if (combatant.isDummy) {
-          this.queuedActions[combatant.id] = {
-            combatantId: combatant.id,
-            actionId: 'step',
-            direction: 'STAY',
-          };
-        } else {
-          this.queuedActions[combatant.id] = decideBotAction(
-            combatant,
-            this.combatants,
-            this.gridWidth,
-            this.gridHeight
-          );
-        }
-        this.lockedInPlayers.add(combatant.id);
+        this.lockInBotAction(combatant);
       }
     }
 
@@ -270,16 +271,7 @@ export class GameRoom {
       turnNumber: this.turnNumber,
     });
 
-    // Fill missing actions with STAY
-    for (const c of Object.values(this.combatants)) {
-      if (c.isAlive && !this.queuedActions[c.id]) {
-        this.queuedActions[c.id] = {
-          combatantId: c.id,
-          actionId: 'step',
-          direction: 'STAY',
-        };
-      }
-    }
+    // Combatants without a Lock-In Hold (resolveTurn's default).
 
     // Execute deterministic resolution pipeline
     const result = resolveTurn(

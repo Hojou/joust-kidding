@@ -33,7 +33,7 @@ The automated 2.0-second window (spanning beats 7 through 10 of the Combat Cycle
 _Avoid_: Tick, execution phase, animation window
 
 **Lock-In**:
-The confirmation of a player's Action choice during the Planning Phase, indicated visually while the fixed countdown completes.
+The confirmation of a player's Action choice during the Planning Phase, indicated visually while the fixed countdown completes. When a Lock-In happens within the Planning Phase has no effect on the Resolution Phase.
 _Avoid_: Manual ready-up, submit button, explicit confirm
 
 ### Combatants & Archetypes
@@ -45,7 +45,7 @@ _Avoid_: Knight, fighter, soldier
 ### Mechanics & Combat
 
 **Action**:
-The single order chosen by a player during a Planning Phase (e.g., Step, Strike, Reflex, Harvest, Cast).
+The single order chosen by a player during a Planning Phase (e.g., Step, Strike, Reflex, Hold, Harvest, Cast). Every Action except Hold is carried out in a direction: the combatant's Facing, or a newly chosen direction that becomes the new Facing.
 _Avoid_: Command, move, ability
 
 **Speed**:
@@ -53,7 +53,7 @@ The numeric point in time (in seconds) within a Resolution Phase at which an Act
 _Avoid_: Initiative, speed tier, priority rank
 
 **Facing**:
-The cardinal direction (North, South, East, West) a combatant is currently oriented toward, governing the target tile for attacks, movement, and directional defense.
+The cardinal direction (North, South, East, West) a combatant is always oriented toward. It persists between Combat Cycles until an Action given a direction changes it, and it governs the target tile for attacks, movement, and Directional Guard.
 _Avoid_: Orientation, angle, heading
 
 **Push Power**:
@@ -64,8 +64,12 @@ _Avoid_: Weight, knockback, momentum
 A defensive Reflex that only neutralizes incoming attacks arriving from the combatant's Facing direction, leaving flanks and rear exposed.
 _Avoid_: Shield angle, parry direction, frontal block
 
+**Hold**:
+Standing still for a Combat Cycle while keeping the current Facing; what a combatant does when no Action is locked in.
+_Avoid_: Idle, stay, wait, pass
+
 **Cancel**:
-An input that clears a staged Action or Direction back to neutral/idle before the Planning Phase timer elapses.
+An input that clears a staged Action or direction back to Hold before the Planning Phase timer elapses.
 _Avoid_: Undo, reset, clear
 
 **Reflex**:

@@ -1,5 +1,17 @@
 import { ActionDefinition } from '../types.js';
 
+export const HOLD_ACTION: ActionDefinition = {
+  id: 'hold',
+  name: 'Hold',
+  description: 'Stand still and keep your Facing. What you do when nothing else is locked in. Every class can Hold.',
+  windUpTime: 0,
+  executeTime: 0,
+  baseSpeed: 0,
+  range: 0,
+  targetType: 'self',
+  damage: 0,
+};
+
 export const STEP_ACTION: ActionDefinition = {
   id: 'step',
   name: 'Step',
@@ -58,6 +70,7 @@ export const BLOCK_ACTION: ActionDefinition = {
 };
 
 export const ACTIONS: Record<string, ActionDefinition> = {
+  [HOLD_ACTION.id]: HOLD_ACTION,
   [STEP_ACTION.id]: STEP_ACTION,
   [FAST_STRIKE_ACTION.id]: FAST_STRIKE_ACTION,
   [HEAVY_STRIKE_ACTION.id]: HEAVY_STRIKE_ACTION,

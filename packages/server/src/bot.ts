@@ -1,4 +1,11 @@
-import { Combatant, Direction, QueuedAction } from '@game/shared';
+import {
+  Combatant,
+  Direction,
+  getDirectionBetween,
+  HOLD_ACTION,
+  manhattanDistance,
+  QueuedAction,
+} from '@game/shared';
 
 const DIRECTIONS: Direction[] = ['N', 'S', 'E', 'W'];
 
@@ -16,29 +23,20 @@ export function decideBotAction(
   // Find closest enemy
   let [nearestEnemy] = enemies;
   if (!nearestEnemy) {
-    return { combatantId: bot.id, actionId: 'step', direction: 'STAY' };
+    return { combatantId: bot.id, actionId: HOLD_ACTION.id };
   }
   let minDistance = 999;
   for (const enemy of enemies) {
-    const d =
-      Math.abs(enemy.position.x - bot.position.x) +
-      Math.abs(enemy.position.y - bot.position.y);
+    const d = manhattanDistance(bot.position, enemy.position);
     if (d < minDistance) {
       minDistance = d;
       nearestEnemy = enemy;
     }
   }
 
-  // If directly adjacent (distance === 1), mindgame between strike_fast, strike_heavy, and block
-  if (minDistance === 1) {
-    const dx = nearestEnemy.position.x - bot.position.x;
-    const dy = nearestEnemy.position.y - bot.position.y;
-    let targetDir: Direction = 'E';
-    if (dx === 1) targetDir = 'E';
-    else if (dx === -1) targetDir = 'W';
-    else if (dy === 1) targetDir = 'S';
-    else if (dy === -1) targetDir = 'N';
-
+  // If directly adjacent, mindgame between strike_fast, strike_heavy, and block
+  const targetDir = getDirectionBetween(bot.position, nearestEnemy.position);
+  if (targetDir) {
     const roll = Math.random();
     if (roll < 0.40) {
       return { combatantId: bot.id, actionId: 'strike_fast', direction: targetDir };

@@ -1,4 +1,4 @@
-import { ACTIONS, FAST_STRIKE_ACTION, STEP_ACTION } from '../config/actions.js';
+import { ACTIONS, FAST_STRIKE_ACTION, HOLD_ACTION, STEP_ACTION } from '../config/actions.js';
 import {
   Combatant,
   Direction,
@@ -7,8 +7,17 @@ import {
   ResolutionEvent,
   RoundResolutionResult,
 } from '../types.js';
-import { getNeighbor, isEqual, isWithinBounds } from './grid.js';
+import { ActionChoice, MapSize, planAction, PlannedAction } from './action.js';
+import { isEqual } from './grid.js';
 import { requireEntry } from './lookup.js';
+
+const HOLD_CHOICE: ActionChoice = { actionId: HOLD_ACTION.id };
+
+function holdFor(combatant: Combatant, map: MapSize): PlannedAction {
+  const hold = planAction(combatant, HOLD_CHOICE, map);
+  if (!hold.ok) throw new Error(`Resolution invariant broken: alive combatant "${combatant.id}" cannot Hold`);
+  return hold.action;
+}
 
 interface ScheduledAction {
   actorId: string;
@@ -51,52 +60,27 @@ export function resolveTurn(
   const scheduledOf = (id: string) => requireEntry(scheduledMap, id, 'scheduled action');
   const originOf = (id: string) => requireEntry(originPositions, id, 'origin position');
 
+  const map = { width: gridWidth, height: gridHeight };
   for (const id of aliveIds) {
     const combatant = combatantOf(id);
     originPositions[id] = { ...combatant.position };
 
-    const action = actions[id] ?? {
-      combatantId: id,
-      actionId: 'step',
-      direction: 'STAY',
-    };
+    // No Lock-In, or one that isn't legal, means Hold.
+    const plan = planAction(combatant, actions[id] ?? HOLD_CHOICE, map);
+    const planned = plan.ok ? plan.action : holdFor(combatant, map);
 
-    const actionDef = ACTIONS[action.actionId] ?? STEP_ACTION;
-
-    // Update facing if non-STAY direction given
-    let dir: Direction;
-    if (action.direction && action.direction !== 'STAY') {
-      combatant.facing = action.direction;
-      dir = action.direction;
-    } else if (actionDef.id === 'step') {
-      dir = 'STAY';
-    } else {
-      // Directional actions (block, strike_fast, strike_heavy) read the facing direction
-      dir = combatant.facing !== 'STAY' ? combatant.facing : 'E';
-    }
-
-    // Calculate effective speed based on Advantage and Stagger
-    let speed = actionDef.baseSpeed;
-    if (combatant.hasAdvantage) {
-      speed -= 0.10;
-    }
-    if (combatant.isStaggered) {
-      speed += 0.20;
-    }
-    speed = Math.max(0.05, Math.round(speed * 100) / 100);
+    combatant.facing = planned.direction;
 
     // Clear current turn status (consumed)
     combatant.hasAdvantage = false;
     combatant.isStaggered = false;
 
-    const targetPos = getNeighbor(combatant.position, dir);
-
     scheduledMap[id] = {
       actorId: id,
-      actionId: actionDef.id,
-      effectiveSpeed: speed,
-      direction: dir,
-      targetPos,
+      actionId: planned.actionId,
+      effectiveSpeed: planned.speed,
+      direction: planned.direction,
+      targetPos: planned.targetTile,
       originPos: { ...combatant.position },
       intendedMovePos: { ...combatant.position },
       isDisrupted: false,
@@ -110,22 +94,9 @@ export function resolveTurn(
     const scheduled = scheduledOf(id);
     const combatant = combatantOf(id);
 
-    if (scheduled.actionId === 'step' && scheduled.direction !== 'STAY') {
-      const nextPos = getNeighbor(combatant.position, scheduled.direction);
-
-      if (!isWithinBounds(nextPos, gridWidth, gridHeight)) {
-        intendedPositions[id] = { ...combatant.position };
-        events.push({
-          speedTimestamp: scheduled.effectiveSpeed,
-          type: 'mutual_bounce',
-          actorId: id,
-          fromPosition: originOf(id),
-          toPosition: originOf(id),
-          message: `${combatant.name} stepped into an arena wall and stayed put.`,
-        });
-      } else {
-        intendedPositions[id] = nextPos;
-      }
+    if (scheduled.actionId === STEP_ACTION.id) {
+      // planAction only allows Steps onto the Map.
+      intendedPositions[id] = scheduled.targetPos;
     } else {
       intendedPositions[id] = { ...combatant.position };
     }
