@@ -1,5 +1,7 @@
-import { ACTIONS, FAST_STRIKE_ACTION, STEP_ACTION } from '../config/actions.js';
+import { ACTIONS, STEP_ACTION } from '../config/actions.js';
 import {
+  ActionDefinition,
+  ActionOutcome,
   Combatant,
   Direction,
   Position,
@@ -13,6 +15,7 @@ import { requireEntry } from './lookup.js';
 interface ScheduledAction {
   actorId: string;
   actionId: string;
+  def: ActionDefinition;
   effectiveSpeed: number;
   direction: Direction;
   targetPos: Position;
@@ -20,9 +23,6 @@ interface ScheduledAction {
   intendedMovePos: Position;
   isDisrupted: boolean;
 }
-
-/** When every Step lands. Steps at their own Speed are #29. */
-const STEP_SPEED = STEP_ACTION.baseSpeed;
 
 interface StepAttempt {
   id: string;
@@ -37,17 +37,19 @@ function tileKey(pos: Position): string {
 }
 
 /**
- * Decides which Steps fail (ADR 0007). Returns each failed Step's actor mapped to the
- * combatant it bounced off, or to `undefined` for an arena wall. Steps not in the map land.
+ * Decides which of the Steps landing at one Speed fail (ADR 0007). Returns each failed
+ * Step's actor mapped to the combatant it bounced off, or to `undefined` for an arena
+ * wall. Steps not in the map land.
  *
  * - Nobody is pushed off a tile they stand on: a Step into a tile whose occupant stays
- *   (not stepping, or its own Step failed) bounces, and so does a head-on swap.
+ *   (not stepping at this Speed, or its own Step failed) bounces, and so does a head-on
+ *   swap. An occupant whose Step lands later still holds its tile now.
  * - A contest for an empty tile (or one its occupant is leaving): the strictly heaviest
  *   enters, everyone else bounces. A tie for heaviest bounces everyone.
  * - A failed Step reclaims its origin, so failures cascade until nothing changes.
  *   Failures only ever grow, so this terminates.
  *
- * @param occupants tile key -> id of the living combatant standing there at the start.
+ * @param occupants tile key -> id of the living combatant standing there as these Steps land.
  */
 function resolveSteps(
   attempts: readonly StepAttempt[],
@@ -133,12 +135,8 @@ export function resolveTurn(
 
   const aliveIds = Object.keys(updatedCombatants).filter((id) => combatantOf(id).isAlive);
 
-  // Status flags to carry into the NEXT turn
-  const nextAdvantage: Record<string, boolean> = {};
-  const nextStagger: Record<string, boolean> = {};
-
-  // Track if a block successfully intercepted an attack
-  const successfulBlocks: Set<string> = new Set();
+  // How each Action turned out; sets its actor's Stagger for the next Combat Cycle.
+  const outcomes: Record<string, ActionOutcome> = {};
 
   // 1. Prepare scheduled actions and calculate effective speeds
   const scheduledMap: Record<string, ScheduledAction> = {};
@@ -171,26 +169,19 @@ export function resolveTurn(
       dir = combatant.facing !== 'STAY' ? combatant.facing : 'E';
     }
 
-    // Calculate effective speed based on Advantage and Stagger
-    let speed = actionDef.baseSpeed;
-    if (combatant.hasAdvantage) {
-      speed -= 0.10;
-    }
-    if (combatant.isStaggered && actionDef.staggerApplies) {
-      speed += 0.20;
-    }
-    speed = Math.max(0.05, Math.round(speed * 100) / 100);
+    // Speed is the base Speed plus any Stagger, if Stagger applies to this Action.
+    const delay = actionDef.staggerApplies ? combatant.stagger : 0;
+    const speed = Math.round((actionDef.baseSpeed + delay) * 1000) / 1000;
 
-    // Clear current turn status (consumed). Stagger lasts one Combat Cycle, so an
-    // Action it doesn't apply to still uses it up (ADR 0007).
-    combatant.hasAdvantage = false;
-    combatant.isStaggered = false;
+    // Stagger lasts one Combat Cycle, so an Action it doesn't apply to still uses it up (ADR 0007).
+    combatant.stagger = 0;
 
     const targetPos = getNeighbor(combatant.position, dir);
 
     scheduledMap[id] = {
       actorId: id,
       actionId: actionDef.id,
+      def: actionDef,
       effectiveSpeed: speed,
       direction: dir,
       targetPos,
@@ -200,44 +191,52 @@ export function resolveTurn(
     };
   }
 
-  // 2. Resolve Steps. All Steps land together at STEP_SPEED (Staggered Steps landing
-  // later is #29). Failed Steps stay on their origin tile.
-  const attempts: StepAttempt[] = aliveIds
-    .map((id) => scheduledOf(id))
-    .filter((s) => s.actionId === 'step' && s.direction !== 'STAY')
-    .map((s) => ({
-      id: s.actorId,
-      origin: s.originPos,
-      target: s.targetPos,
-      weight: combatantOf(s.actorId).pushPower,
-    }));
-  const occupants = new Map(aliveIds.map((id) => [tileKey(originOf(id)), id]));
-  const bounced = resolveSteps(attempts, occupants, gridWidth, gridHeight);
-
+  // 2. Resolve Steps in Speed order (ADR 0007). Steps at the same Speed land together;
+  // a tile counts as occupied until its occupant's Step has landed, and a tile left by
+  // an earlier Step is free. Failed Steps stay on their origin tile.
   const intendedPositions: Record<string, Position> = {};
   const intendedOf = (id: string) => requireEntry(intendedPositions, id, 'intended position');
   for (const id of aliveIds) {
     intendedPositions[id] = { ...originOf(id) };
   }
-  for (const attempt of attempts) {
-    if (!bounced.has(attempt.id)) {
-      intendedPositions[attempt.id] = { ...attempt.target };
-      continue;
+  const steps = aliveIds
+    .map((id) => scheduledOf(id))
+    .filter((s) => s.actionId === 'step' && s.direction !== 'STAY');
+  const stepSpeeds = [...new Set(steps.map((s) => s.effectiveSpeed))].sort((a, b) => a - b);
+  for (const speed of stepSpeeds) {
+    const attempts: StepAttempt[] = steps
+      .filter((s) => s.effectiveSpeed === speed)
+      .map((s) => ({
+        id: s.actorId,
+        origin: s.originPos,
+        target: s.targetPos,
+        weight: combatantOf(s.actorId).pushPower,
+      }));
+    const occupants = new Map(aliveIds.map((id) => [tileKey(intendedOf(id)), id]));
+    const bounced = resolveSteps(attempts, occupants, gridWidth, gridHeight);
+
+    for (const attempt of attempts) {
+      if (!bounced.has(attempt.id)) {
+        intendedPositions[attempt.id] = { ...attempt.target };
+        outcomes[attempt.id] = 'moved';
+        continue;
+      }
+      outcomes[attempt.id] = 'bounced';
+      const name = combatantOf(attempt.id).name;
+      const blockerId = bounced.get(attempt.id);
+      events.push({
+        speedTimestamp: speed,
+        type: 'step_bounce',
+        actorId: attempt.id,
+        targetId: blockerId,
+        fromPosition: attempt.origin,
+        toPosition: attempt.origin,
+        message:
+          blockerId === undefined
+            ? `${name} stepped into an arena wall and stayed put.`
+            : `${name} bounced off ${combatantOf(blockerId).name} and stayed put.`,
+      });
     }
-    const name = combatantOf(attempt.id).name;
-    const blockerId = bounced.get(attempt.id);
-    events.push({
-      speedTimestamp: STEP_SPEED,
-      type: 'step_bounce',
-      actorId: attempt.id,
-      targetId: blockerId,
-      fromPosition: attempt.origin,
-      toPosition: attempt.origin,
-      message:
-        blockerId === undefined
-          ? `${name} stepped into an arena wall and stayed put.`
-          : `${name} bounced off ${combatantOf(blockerId).name} and stayed put.`,
-    });
   }
   for (const id of aliveIds) {
     scheduledOf(id).intendedMovePos = intendedOf(id);
@@ -285,6 +284,8 @@ export function resolveTurn(
         ) {
           clashingPairs.add(a.actorId);
           clashingPairs.add(b.actorId);
+          outcomes[a.actorId] = 'clash';
+          outcomes[b.actorId] = 'clash';
           events.push({
             speedTimestamp: a.effectiveSpeed,
             type: 'strike_clash',
@@ -298,6 +299,15 @@ export function resolveTurn(
       }
     }
   }
+
+  // Each combatant is where it stands at the strike's Speed: on its origin until its
+  // own Step lands, so a strike at the same Speed as a Step sees the post-move tile.
+  const positionAt = (id: string, speed: number): Position => {
+    const scheduled = scheduledOf(id);
+    return scheduled.actionId === 'step' && scheduled.effectiveSpeed <= speed
+      ? intendedOf(id)
+      : originOf(id);
+  };
 
   for (const item of attackActions) {
     if (clashingPairs.has(item.actorId)) {
@@ -315,23 +325,15 @@ export function resolveTurn(
         actorId: item.actorId,
         message: `⚠️ DISRUPTED! ${combatant.name}'s attack was interrupted by a faster strike!`,
       });
-      nextStagger[item.actorId] = true;
+      outcomes[item.actorId] = 'disrupted';
       continue;
     }
 
-    const actionDef = ACTIONS[item.actionId] ?? FAST_STRIKE_ACTION;
-
-    // Determine target location at this time:
-    // If attack executes before STEP_SPEED, opponents are still at origin positions.
-    // If attack executes at or after STEP_SPEED, opponents have moved to intendedPositions.
-    const targetIsPostMove = item.effectiveSpeed >= STEP_SPEED;
+    const actionDef = item.def;
 
     const hitTarget = Object.values(updatedCombatants).find((c) => {
       if (!c.isAlive || c.id === item.actorId) return false;
-      const targetPosAtTime = targetIsPostMove
-        ? intendedOf(c.id)
-        : originOf(c.id);
-      return isEqual(targetPosAtTime, item.targetPos);
+      return isEqual(positionAt(c.id, item.effectiveSpeed), item.targetPos);
     });
 
     if (!hitTarget) {
@@ -344,7 +346,7 @@ export function resolveTurn(
         toPosition: item.targetPos,
         message: `${combatant.name} swung into empty air at (${item.targetPos.x}, ${item.targetPos.y}). (WHIFF)`,
       });
-      nextStagger[item.actorId] = true;
+      outcomes[item.actorId] = 'whiff';
       continue;
     }
 
@@ -357,8 +359,8 @@ export function resolveTurn(
 
     if (isBlocked) {
       // BLOCKED!
-      successfulBlocks.add(hitTarget.id);
-      nextAdvantage[hitTarget.id] = true; // Defender gets Advantage!
+      outcomes[item.actorId] = 'blocked';
+      outcomes[hitTarget.id] = 'intercepted';
       events.push({
         speedTimestamp: item.effectiveSpeed,
         type: 'strike_blocked',
@@ -371,7 +373,7 @@ export function resolveTurn(
     } else {
       // HIT!
       hitTarget.health = Math.max(0, hitTarget.health - actionDef.damage);
-      nextAdvantage[item.actorId] = true; // Attacker landed hit -> gains advantage
+      outcomes[item.actorId] = 'hit';
 
       events.push({
         speedTimestamp: item.effectiveSpeed,
@@ -412,7 +414,7 @@ export function resolveTurn(
   for (const item of scheduledList) {
     if (item.actionId === 'block') {
       const combatant = combatantOf(item.actorId);
-      if (!successfulBlocks.has(item.actorId)) {
+      if (outcomes[item.actorId] !== 'intercepted') {
         events.push({
           speedTimestamp: item.effectiveSpeed,
           type: 'block_whiff',
@@ -422,12 +424,12 @@ export function resolveTurn(
           toPosition: item.targetPos,
           message: `${combatant.name} guarded against nothing and is off-balance! (WHIFF)`,
         });
-        nextStagger[item.actorId] = true;
+        outcomes[item.actorId] = 'whiff';
       }
     }
   }
 
-  // 4. Apply final movement positions at STEP_SPEED
+  // 4. Apply final movement positions; each Step lands at its own Speed
   for (const id of aliveIds) {
     const prevPos = combatantOf(id).position;
     const finalPos = intendedOf(id);
@@ -435,7 +437,7 @@ export function resolveTurn(
 
     if (!isEqual(prevPos, finalPos)) {
       events.push({
-        speedTimestamp: STEP_SPEED,
+        speedTimestamp: scheduledOf(id).effectiveSpeed,
         type: 'step_move',
         actorId: id,
         fromPosition: prevPos,
@@ -445,16 +447,13 @@ export function resolveTurn(
     }
   }
 
-  // 5. Apply new Advantage and Stagger flags for the NEXT turn
+  // 5. Each outcome Staggers its own actor for the next Combat Cycle, replacing (never
+  // adding to) any earlier Stagger. A missing entry means no Stagger.
   for (const id of aliveIds) {
     const combatant = combatantOf(id);
-    if (combatant.isAlive) {
-      if (nextAdvantage[id]) {
-        combatant.hasAdvantage = true;
-      }
-      if (nextStagger[id]) {
-        combatant.isStaggered = true;
-      }
+    const outcome = outcomes[id];
+    if (combatant.isAlive && outcome) {
+      combatant.stagger = scheduledOf(id).def.staggerByOutcome[outcome] ?? 0;
     }
   }
 

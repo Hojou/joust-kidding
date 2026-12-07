@@ -13,6 +13,7 @@ describe('Resolution Pipeline', () => {
     maxHealth: 100,
     pushPower: 2,
     isAlive: true,
+    stagger: 0,
   };
 
   const warriorB: Combatant = {
@@ -25,6 +26,7 @@ describe('Resolution Pipeline', () => {
     maxHealth: 100,
     pushPower: 2,
     isAlive: true,
+    stagger: 0,
   };
 
   it('deals 35 damage when Heavy Strike hits an enemy standing on the target tile', () => {
@@ -79,10 +81,10 @@ describe('Resolution Pipeline', () => {
     expect(result.updatedCombatants.p2?.health).toBe(85); // 100 - 15
     expect(result.updatedCombatants.p1?.health).toBe(100); // 0 damage received
     expect(result.events.some((e) => e.badge === 'DISRUPTED')).toBe(true);
-    expect(result.updatedCombatants.p2?.isStaggered).toBe(true);
+    expect(result.updatedCombatants.p2?.stagger).toBeGreaterThan(0);
   });
 
-  it('blocks an incoming frontal attack and awards Advantage to defender', () => {
+  it('blocks an incoming frontal attack and Staggers the blocked attacker', () => {
     // Combatants adjacent: A at (3, 3) facing E, B at (4, 3) facing W
     const combatants = {
       p1: { ...warriorA, position: { x: 3, y: 3 } },
@@ -95,16 +97,16 @@ describe('Resolution Pipeline', () => {
 
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
-    // B took 0 damage and gained Advantage
+    // B took 0 damage; A's blocked strike Staggers A
     expect(result.updatedCombatants.p2?.health).toBe(100);
-    expect(result.updatedCombatants.p2?.hasAdvantage).toBe(true);
+    expect(result.updatedCombatants.p1?.stagger).toBeGreaterThan(0);
     expect(result.events.some((e) => e.badge === 'BLOCKED')).toBe(true);
   });
 
   it('raises a Staggered Block at its base Speed, since Stagger never applies to Reflexes', () => {
     const combatants = {
       p1: { ...warriorA, position: { x: 3, y: 3 } },
-      p2: { ...warriorB, position: { x: 4, y: 3 }, isStaggered: true },
+      p2: { ...warriorB, position: { x: 4, y: 3 }, stagger: 0.2 },
     };
     const actions: Record<string, QueuedAction> = {
       p1: { combatantId: 'p1', actionId: 'strike_fast', direction: 'E' },
@@ -124,7 +126,7 @@ describe('Resolution Pipeline', () => {
   it('uses up Stagger on a Block that stops a strike, though the Block ignored it', () => {
     const combatants = {
       p1: { ...warriorA, position: { x: 3, y: 3 } },
-      p2: { ...warriorB, position: { x: 4, y: 3 }, isStaggered: true },
+      p2: { ...warriorB, position: { x: 4, y: 3 }, stagger: 0.2 },
     };
     const actions: Record<string, QueuedAction> = {
       p1: { combatantId: 'p1', actionId: 'strike_fast', direction: 'E' },
@@ -134,7 +136,7 @@ describe('Resolution Pipeline', () => {
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
     expect(result.events.some((e) => e.type === 'strike_blocked')).toBe(true);
-    expect(result.updatedCombatants.p2?.isStaggered).toBe(false);
+    expect(result.updatedCombatants.p2?.stagger).toBe(0);
   });
 
   it('bypasses block when attacked from an unguarded flank', () => {
@@ -169,7 +171,7 @@ describe('Resolution Pipeline', () => {
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
     expect(result.events.some((e) => e.badge === 'WHIFF')).toBe(true);
-    expect(result.updatedCombatants.p2?.isStaggered).toBe(true);
+    expect(result.updatedCombatants.p2?.stagger).toBeGreaterThan(0);
   });
 
   it('triggers a CLASH when two identical speed attacks meet', () => {
@@ -206,7 +208,7 @@ describe('Resolution Pipeline', () => {
 
     // p2's block reads facing 'W', successfully blocking p1's frontal strike
     expect(result.updatedCombatants.p2?.health).toBe(100);
-    expect(result.updatedCombatants.p2?.hasAdvantage).toBe(true);
+    expect(result.updatedCombatants.p1?.stagger).toBeGreaterThan(0);
     expect(result.events.some((e) => e.badge === 'BLOCKED')).toBe(true);
   });
 
@@ -250,11 +252,11 @@ describe('Resolution Pipeline', () => {
 
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
-    expect(result.updatedCombatants.p1?.isStaggered).toBe(true);
+    expect(result.updatedCombatants.p1?.stagger).toBeGreaterThan(0);
     expect(result.events.some((e) => e.badge === 'WHIFF')).toBe(true);
   });
 
-  it('guarantees Fast Strike hits a stationary Training Dummy, dealing 15 damage and granting Advantage', () => {
+  it('guarantees Fast Strike hits a stationary Training Dummy, dealing 15 damage', () => {
     const dummy: Combatant = {
       id: 'dummy_1',
       name: 'Training Dummy',
@@ -265,6 +267,7 @@ describe('Resolution Pipeline', () => {
       maxHealth: 100,
       pushPower: 2,
       isAlive: true,
+      stagger: 0,
       isDummy: true,
     };
     const player = { ...warriorA, position: { x: 2, y: 3 }, facing: 'E' as const };
@@ -278,7 +281,7 @@ describe('Resolution Pipeline', () => {
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
     expect(result.updatedCombatants.dummy_1?.health).toBe(85);
-    expect(result.updatedCombatants.p1?.hasAdvantage).toBe(true);
+    expect(result.updatedCombatants.p1?.stagger).toBe(0);
     const hitEvent = result.events.find((e) => e.type === 'strike_hit');
     expect(hitEvent).toBeDefined();
     expect(hitEvent?.damage).toBe(15);
@@ -297,6 +300,7 @@ describe('Resolution Pipeline', () => {
       maxHealth: 100,
       pushPower: 2,
       isAlive: true,
+      stagger: 0,
     };
     const combatants = {
       p1: { ...warriorA, position: { x: 2, y: 3 }, facing: 'E' as const },

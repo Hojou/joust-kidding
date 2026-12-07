@@ -5,6 +5,20 @@ export interface Position {
 
 export type Direction = 'N' | 'S' | 'E' | 'W' | 'STAY';
 
+/**
+ * How an Action turned out for its own actor (ADR 0007). Strikes: hit, blocked, whiff,
+ * disrupted, clash. Block: intercepted, whiff, disrupted. Step: moved, bounced.
+ */
+export type ActionOutcome =
+  | 'hit'
+  | 'blocked'
+  | 'whiff'
+  | 'disrupted'
+  | 'clash'
+  | 'intercepted'
+  | 'moved'
+  | 'bounced';
+
 export interface ActionDefinition {
   id: string;
   name: string;
@@ -18,8 +32,8 @@ export interface ActionDefinition {
   isReflex?: boolean;
   /** Whether Stagger delays this Action. Off for Reflexes (ADR 0007). */
   staggerApplies: boolean;
-  bonusOnSuccess?: number; // Speed reduction bonus for next turn (Advantage)
-  penaltyOnFail?: number; // Speed delay penalty for next turn (Stagger)
+  /** Stagger (seconds) each outcome gives this Action's own actor on its next Action. A missing entry means 0. */
+  staggerByOutcome: Partial<Record<ActionOutcome, number>>;
   pushPowerModifier?: number;
 }
 
@@ -44,8 +58,8 @@ export interface Combatant {
   isAlive: boolean;
   isBot?: boolean;
   isDummy?: boolean;
-  hasAdvantage?: boolean; // Glowing aura + speed bonus
-  isStaggered?: boolean;  // Speed delay penalty
+  /** Stagger (seconds) on this combatant's next Action, 0 for none. Lasts one Combat Cycle. */
+  stagger: number;
 }
 
 export interface QueuedAction {

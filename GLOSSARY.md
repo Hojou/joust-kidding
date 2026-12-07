@@ -82,7 +82,7 @@ _Avoid_: Reaction, counter, defense skill
 
 **Stagger**:
 A delay on a combatant's next Action, set by how its previous Action turned out (e.g., a Whiff, a Disruption, a Guard Break, or a strike that was Blocked). It lasts one Combat Cycle and does not stack.
-_Avoid_: Debuff, slow, stun, Advantage
+_Avoid_: Debuff, slow, stun
 
 **Whiff**:
 An Action that completes without hitting a valid target or intercepting an incoming strike.

@@ -165,8 +165,8 @@ export class HudManager {
     const me = myPlayerId ? combatants[myPlayerId] : null;
 
     if (me) {
-      const advantageText = me.hasAdvantage ? ' ✨ ADVANTAGE (-0.10s)' : me.isStaggered ? ' ⚠️ STAGGERED (+0.20s)' : '';
-      this.hudPlayerName.textContent = `${me.name} (You)${advantageText}`;
+      const staggerText = me.stagger > 0 ? ` ⚠️ STAGGERED (+${me.stagger.toFixed(2)}s)` : '';
+      this.hudPlayerName.textContent = `${me.name} (You)${staggerText}`;
       this.hudHpCurr.textContent = `${Math.max(0, me.health)}`;
       this.hudHpMax.textContent = `${me.maxHealth}`;
 
@@ -232,8 +232,8 @@ export class HudManager {
 
       const nameEl = document.createElement('span');
       nameEl.className = isSelf ? 'roster-item-name is-self' : 'roster-item-name';
-      const auraTag = c.hasAdvantage ? ' ✨' : c.isStaggered ? ' ⚠️' : '';
-      nameEl.textContent = `${isSelf ? '★ You' : c.name}${auraTag}${!c.isAlive ? ' (Dead)' : ''}`;
+      const staggerTag = c.stagger > 0 ? ' ⚠️' : '';
+      nameEl.textContent = `${isSelf ? '★ You' : c.name}${staggerTag}${!c.isAlive ? ' (Dead)' : ''}`;
 
       const hpEl = document.createElement('span');
       hpEl.className = 'roster-item-hp';
