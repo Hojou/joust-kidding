@@ -178,6 +178,26 @@ describe('resolveTurn properties', () => {
     );
   });
 
+  it('lands a breaksGuard strike through a frontal Block for full damage and Staggers the blocker (#36)', () => {
+    fc.assert(
+      fc.property(cycleArb, (cycle) => {
+        const result = run(cycle);
+        for (const e of result.events) {
+          if (!actionOf(cycle, e.actorId).breaksGuard) continue;
+          expect(e.type).not.toBe('strike_blocked');
+          if (e.type !== 'strike_guard_break' || e.targetId === undefined) continue;
+          expect(e.damage).toBe(actionOf(cycle, e.actorId).damage);
+          const blocker = result.updatedCombatants[e.targetId];
+          if (blocker?.isAlive) {
+            expect(blocker.stagger).toBe(actionOf(cycle, e.targetId).staggerByOutcome.broken);
+          }
+        }
+      }),
+      // About 1 random cycle in 80 has a Guard Break, so run enough to reach ~25 of them.
+      { numRuns: 2000 }
+    );
+  });
+
   it('keeps health between 0 and its maximum', () => {
     fc.assert(
       fc.property(cycleArb, (cycle) => {

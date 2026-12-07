@@ -31,21 +31,23 @@ export const FAST_STRIKE_ACTION: ActionDefinition = {
 export const HEAVY_STRIKE_ACTION: ActionDefinition = {
   id: 'strike_heavy',
   name: 'Heavy Strike',
-  description: 'A devastating swing (0.35s wind-up, 0.15s execute) dealing 35 damage, but vulnerable to disruption.',
+  description: 'A devastating swing (0.35s wind-up, 0.15s execute) dealing 35 damage. Breaks through a Block, but vulnerable to disruption.',
   windUpTime: 0.35,
   executeTime: 0.15,
   baseSpeed: 0.50,
   range: 1,
   targetType: 'direction',
   damage: 35,
+  breaksGuard: true,
   staggerApplies: true,
-  staggerByOutcome: { hit: 0, blocked: 0.25, whiff: 0.25, disrupted: 0.25, clash: 0 },
+  // Never Blocked: it breaks the guard instead (Guard Break), which counts as a hit.
+  staggerByOutcome: { hit: 0, whiff: 0.25, disrupted: 0.25, clash: 0 },
 };
 
 export const BLOCK_ACTION: ActionDefinition = {
   id: 'block',
   name: 'Block',
-  description: 'Raise your guard in faced direction (0.05s wind-up, 0.05s execute). Negates frontal attacks.',
+  description: 'Raise your guard in faced direction (0.05s wind-up, 0.05s execute). Stops a frontal Fast Strike; a Heavy Strike breaks it.',
   windUpTime: 0.05,
   executeTime: 0.05,
   baseSpeed: 0.10,
@@ -54,7 +56,7 @@ export const BLOCK_ACTION: ActionDefinition = {
   damage: 0,
   staggerApplies: false,
   isReflex: true,
-  staggerByOutcome: { intercepted: 0, whiff: 0.2, disrupted: 0.2 },
+  staggerByOutcome: { intercepted: 0, broken: 0.2, whiff: 0.2, disrupted: 0.2 },
 };
 
 /**

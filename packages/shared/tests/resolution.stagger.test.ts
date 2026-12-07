@@ -82,14 +82,6 @@ const outcomeCases: OutcomeCase[] = [
       actions: [act('a', strike.id, 'E'), hold('b')],
     },
     {
-      name: `${strike.name} blocked`,
-      actionId: strike.id,
-      outcome: 'blocked',
-      event: 'strike_blocked',
-      combatants: () => [a(), b()],
-      actions: [act('a', strike.id, 'E'), act('b', 'block', 'W')],
-    },
-    {
       name: `${strike.name} whiff`,
       actionId: strike.id,
       outcome: 'whiff',
@@ -124,6 +116,23 @@ const outcomeCases: OutcomeCase[] = [
     actions: [act('a', 'strike_fast', 'E'), act('b', 'strike_fast', 'W')],
   },
   {
+    // Heavy Strike breaks a Block instead (Guard Break), so only Fast Strike is Blocked.
+    name: 'Fast Strike blocked',
+    actionId: FAST_STRIKE_ACTION.id,
+    outcome: 'blocked',
+    event: 'strike_blocked',
+    combatants: () => [a(), b()],
+    actions: [act('a', 'strike_fast', 'E'), act('b', 'block', 'W')],
+  },
+  {
+    name: 'Heavy Strike guard break',
+    actionId: HEAVY_STRIKE_ACTION.id,
+    outcome: 'hit',
+    event: 'strike_guard_break',
+    combatants: () => [a(), b()],
+    actions: [act('a', 'strike_heavy', 'E'), act('b', 'block', 'W')],
+  },
+  {
     name: 'Block intercepted',
     actionId: BLOCK_ACTION.id,
     outcome: 'intercepted',
@@ -139,6 +148,15 @@ const outcomeCases: OutcomeCase[] = [
     event: 'block_whiff',
     combatants: () => [a(), b()],
     actions: [hold('a'), act('b', 'block', 'W')],
+    actor: 'b',
+  },
+  {
+    name: 'Block broken',
+    actionId: BLOCK_ACTION.id,
+    outcome: 'broken',
+    event: 'strike_guard_break',
+    combatants: () => [a(), b()],
+    actions: [act('a', 'strike_heavy', 'E'), act('b', 'block', 'W')],
     actor: 'b',
   },
   // Block `disrupted` can't happen until Reflexes share the strike timeline (#31).
