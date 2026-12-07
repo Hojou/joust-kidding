@@ -10,6 +10,7 @@ export const STEP_ACTION: ActionDefinition = {
   range: 1,
   targetType: 'direction',
   damage: 0,
+  staggerApplies: true,
   bonusOnSuccess: 0,
   penaltyOnFail: 0,
 };
@@ -24,6 +25,7 @@ export const FAST_STRIKE_ACTION: ActionDefinition = {
   range: 1,
   targetType: 'direction',
   damage: 15,
+  staggerApplies: true,
   bonusOnSuccess: 0.05,
   penaltyOnFail: 0.15,
 };
@@ -38,6 +40,7 @@ export const HEAVY_STRIKE_ACTION: ActionDefinition = {
   range: 1,
   targetType: 'direction',
   damage: 35,
+  staggerApplies: true,
   bonusOnSuccess: 0.10,
   penaltyOnFail: 0.25,
 };
@@ -52,6 +55,7 @@ export const BLOCK_ACTION: ActionDefinition = {
   range: 0,
   targetType: 'direction',
   damage: 0,
+  staggerApplies: false,
   isReflex: true,
   bonusOnSuccess: 0.15,
   penaltyOnFail: 0.20,

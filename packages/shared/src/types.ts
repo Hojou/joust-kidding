@@ -16,6 +16,8 @@ export interface ActionDefinition {
   targetType: 'self' | 'adjacent_orthogonal' | 'adjacent_all' | 'direction';
   damage: number;
   isReflex?: boolean;
+  /** Whether Stagger delays this Action. Off for Reflexes (ADR 0007). */
+  staggerApplies: boolean;
   bonusOnSuccess?: number; // Speed reduction bonus for next turn (Advantage)
   penaltyOnFail?: number; // Speed delay penalty for next turn (Stagger)
   pushPowerModifier?: number;
