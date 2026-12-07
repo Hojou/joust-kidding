@@ -11,7 +11,7 @@ import {
 // Movement resolution rules from ADR 0007: Weight (still `pushPower` in code, see #34)
 // only settles contests for an empty tile, and nobody is pushed off a tile they stand on.
 
-function warrior(id: string, position: Position, pushPower = 2): Combatant {
+function warrior(id: string, position: Position, weight = 2): Combatant {
   return {
     id,
     name: id,
@@ -20,7 +20,7 @@ function warrior(id: string, position: Position, pushPower = 2): Combatant {
     facing: 'E',
     health: 100,
     maxHealth: 100,
-    pushPower,
+    pushPower: weight,
     isAlive: true,
   };
 }
@@ -132,6 +132,27 @@ describe('Movement resolution (ADR 0007)', () => {
     expect(positionOf(result, 'e')).toEqual({ x: 3, y: 4 });
     expect(movers(result)).toEqual([]);
     expect(bounces(result)).toHaveLength(3);
+  });
+
+  it('names the occupant, not the contest winner, when the occupant of a contested tile stays', () => {
+    // o tries to leave (3,3) but loses (4,3) to the heavier x, so o keeps (3,3).
+    // a would have beaten b for (3,3), but both are kept out by o.
+    const result = resolve(
+      [
+        warrior('o', { x: 3, y: 3 }, 2),
+        warrior('x', { x: 5, y: 3 }, 5),
+        warrior('a', { x: 2, y: 3 }, 5),
+        warrior('b', { x: 3, y: 4 }, 2),
+      ],
+      [step('o', 'E'), step('x', 'W'), step('a', 'E'), step('b', 'N')]
+    );
+
+    expect(positionOf(result, 'o')).toEqual({ x: 3, y: 3 });
+    expect(positionOf(result, 'x')).toEqual({ x: 4, y: 3 });
+    expect(positionOf(result, 'a')).toEqual({ x: 2, y: 3 });
+    expect(positionOf(result, 'b')).toEqual({ x: 3, y: 4 });
+    expect(bounces(result)).toEqual(['a->o', 'b->o', 'o->x']);
+    expect(movers(result)).toEqual(['x']);
   });
 
   it('moves a conga line: a Step into a tile its occupant successfully leaves', () => {

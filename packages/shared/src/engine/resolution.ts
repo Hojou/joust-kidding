@@ -22,7 +22,7 @@ interface ScheduledAction {
 }
 
 /** When every Step lands. Steps at their own Speed are #29. */
-const STEP_SPEED = 0.35;
+const STEP_SPEED = STEP_ACTION.baseSpeed;
 
 interface StepAttempt {
   id: string;
@@ -60,6 +60,8 @@ function resolveSteps(
   const bounce = (id: string, blockerId: string | undefined) => {
     if (!bounced.has(id)) bounced.set(id, blockerId);
   };
+  const occupantStays = (occupantId: string) =>
+    !attemptOf.has(occupantId) || bounced.has(occupantId);
 
   for (const a of attempts) {
     if (!isWithinBounds(a.target, gridWidth, gridHeight)) bounce(a.id, undefined);
@@ -73,9 +75,8 @@ function resolveSteps(
       const occupantId = occupants.get(tileKey(a.target));
       if (occupantId === undefined) continue;
       const occupantStep = attemptOf.get(occupantId);
-      const occupantStays = !occupantStep || bounced.has(occupantId);
       const headOnSwap = occupantStep !== undefined && isEqual(occupantStep.target, a.origin);
-      if (occupantStays || headOnSwap) bounce(a.id, occupantId);
+      if (occupantStays(occupantId) || headOnSwap) bounce(a.id, occupantId);
     }
     // Settle contests only once the occupant rules are stable, so a contest never
     // admits anyone into a tile whose occupant is staying.
@@ -98,8 +99,22 @@ function resolveSteps(
         }
       }
     }
-    if (bounced.size === bouncedBefore) return bounced;
+    if (bounced.size === bouncedBefore) break;
   }
+
+  // A contest loser was named after its rival, but if that rival bounced too, the
+  // tile's occupant stayed, and that occupant is what really kept the loser out.
+  for (const [id, blockerId] of bounced) {
+    const attempt = attemptOf.get(id);
+    const rival = blockerId === undefined ? undefined : attemptOf.get(blockerId);
+    if (!attempt || !rival || !bounced.has(rival.id) || !isEqual(rival.target, attempt.target)) {
+      continue;
+    }
+    const occupantId = occupants.get(tileKey(attempt.target));
+    if (occupantId !== undefined && occupantStays(occupantId)) bounced.set(id, occupantId);
+  }
+
+  return bounced;
 }
 
 export function resolveTurn(
@@ -306,8 +321,8 @@ export function resolveTurn(
     const actionDef = ACTIONS[item.actionId] ?? FAST_STRIKE_ACTION;
 
     // Determine target location at this time:
-    // If attack executes before step speed (0.35s), opponents are still at origin positions.
-    // If attack executes at or after step speed (0.35s), opponents have moved to intendedPositions.
+    // If attack executes before STEP_SPEED, opponents are still at origin positions.
+    // If attack executes at or after STEP_SPEED, opponents have moved to intendedPositions.
     const targetIsPostMove = item.effectiveSpeed >= STEP_SPEED;
 
     const hitTarget = Object.values(updatedCombatants).find((c) => {
@@ -411,7 +426,7 @@ export function resolveTurn(
     }
   }
 
-  // 4. Apply final movement positions at step time (0.35s)
+  // 4. Apply final movement positions at STEP_SPEED
   for (const id of aliveIds) {
     const prevPos = combatantOf(id).position;
     const finalPos = intendedOf(id);
