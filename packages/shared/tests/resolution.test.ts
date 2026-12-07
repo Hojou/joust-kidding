@@ -101,6 +101,42 @@ describe('Resolution Pipeline', () => {
     expect(result.events.some((e) => e.badge === 'BLOCKED')).toBe(true);
   });
 
+  it('raises a Staggered Block at its base Speed, since Stagger never applies to Reflexes', () => {
+    const combatants = {
+      p1: { ...warriorA, position: { x: 3, y: 3 } },
+      p2: { ...warriorB, position: { x: 4, y: 3 }, isStaggered: true },
+    };
+    const actions: Record<string, QueuedAction> = {
+      p1: { combatantId: 'p1', actionId: 'strike_fast', direction: 'E' },
+      p2: { combatantId: 'p2', actionId: 'block', direction: 'W' },
+    };
+
+    const result = resolveTurn(1, combatants, actions, 7, 7);
+
+    expect(result.updatedCombatants.p2?.health).toBe(100);
+    const guardIndex = result.events.findIndex((e) => e.type === 'block_guard');
+    const blockedIndex = result.events.findIndex((e) => e.type === 'strike_blocked');
+    expect(result.events[guardIndex]?.speedTimestamp).toBe(0.1);
+    expect(result.events[blockedIndex]?.speedTimestamp).toBe(0.2);
+    expect(guardIndex).toBeLessThan(blockedIndex);
+  });
+
+  it('uses up Stagger on a Block that stops a strike, though the Block ignored it', () => {
+    const combatants = {
+      p1: { ...warriorA, position: { x: 3, y: 3 } },
+      p2: { ...warriorB, position: { x: 4, y: 3 }, isStaggered: true },
+    };
+    const actions: Record<string, QueuedAction> = {
+      p1: { combatantId: 'p1', actionId: 'strike_fast', direction: 'E' },
+      p2: { combatantId: 'p2', actionId: 'block', direction: 'W' },
+    };
+
+    const result = resolveTurn(1, combatants, actions, 7, 7);
+
+    expect(result.events.some((e) => e.type === 'strike_blocked')).toBe(true);
+    expect(result.updatedCombatants.p2?.isStaggered).toBe(false);
+  });
+
   it('bypasses block when attacked from an unguarded flank', () => {
     // A is at (3, 3) facing E, B is at (4, 3) facing North (guarding North)
     const combatants = {

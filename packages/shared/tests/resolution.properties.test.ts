@@ -95,6 +95,19 @@ describe('resolveTurn properties', () => {
     );
   });
 
+  it('never delays a Reflex by Stagger: its guard is raised at its base Speed (#28)', () => {
+    fc.assert(
+      fc.property(cycleArb, (cycle) => {
+        for (const e of run(cycle).events.filter((ev) => ev.type === 'block_guard')) {
+          const actionId = cycle.actions[e.actorId]?.actionId ?? '';
+          const def = ACTIONS[actionId];
+          expect(def?.staggerApplies).toBe(false);
+          expect(e.speedTimestamp).toBe(def?.baseSpeed);
+        }
+      })
+    );
+  });
+
   it('keeps health between 0 and its maximum', () => {
     fc.assert(
       fc.property(cycleArb, (cycle) => {

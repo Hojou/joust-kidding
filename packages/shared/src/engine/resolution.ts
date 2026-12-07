@@ -176,12 +176,13 @@ export function resolveTurn(
     if (combatant.hasAdvantage) {
       speed -= 0.10;
     }
-    if (combatant.isStaggered) {
+    if (combatant.isStaggered && actionDef.staggerApplies) {
       speed += 0.20;
     }
     speed = Math.max(0.05, Math.round(speed * 100) / 100);
 
-    // Clear current turn status (consumed)
+    // Clear current turn status (consumed). Stagger lasts one Combat Cycle, so an
+    // Action it doesn't apply to still uses it up (ADR 0007).
     combatant.hasAdvantage = false;
     combatant.isStaggered = false;
 
