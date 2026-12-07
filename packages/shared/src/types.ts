@@ -8,7 +8,8 @@ export type Direction = 'N' | 'S' | 'E' | 'W';
 
 /**
  * How an Action turned out for its own actor (ADR 0007). Strikes: hit, blocked, whiff,
- * disrupted, clash. Block: intercepted, whiff, disrupted. Step: moved, bounced.
+ * disrupted, clash. Block: intercepted, broken (by a Guard Break), whiff, disrupted.
+ * Step: moved, bounced.
  */
 export type ActionOutcome =
   | 'hit'
@@ -17,6 +18,7 @@ export type ActionOutcome =
   | 'disrupted'
   | 'clash'
   | 'intercepted'
+  | 'broken'
   | 'moved'
   | 'bounced';
 
@@ -37,6 +39,11 @@ export interface ActionDefinition {
   targetType: 'self' | 'adjacent_orthogonal' | 'adjacent_all' | 'direction';
   damage: number;
   isReflex?: boolean;
+  /**
+   * A strike that lands through a frontal Block (Guard Break) for full damage, breaking
+   * it. An explicit flag, never inferred from Speed (ADR 0007).
+   */
+  breaksGuard?: boolean;
   /** Whether Stagger delays this Action. Off for Reflexes (ADR 0007). */
   staggerApplies: boolean;
   /** Stagger (seconds) each outcome gives this Action's own actor on its next Action. A missing entry means 0. */
@@ -96,7 +103,7 @@ export interface GameConfig {
 }
 
 // Combat outcome badge types
-export type CombatBadgeType = 'HIT' | 'BLOCKED' | 'WHIFF' | 'CLASH' | 'DISRUPTED';
+export type CombatBadgeType = 'HIT' | 'BLOCKED' | 'WHIFF' | 'CLASH' | 'DISRUPTED' | 'GUARD BREAK';
 
 // Resolution Events for animations and FX
 export type ResolutionEventType = 
@@ -105,6 +112,7 @@ export type ResolutionEventType =
   | 'strike_hit'
   | 'strike_miss'
   | 'strike_blocked'
+  | 'strike_guard_break' // a hit through a frontal Block; targetId names the blocker
   | 'strike_clash'
   | 'strike_disrupted'
   | 'block_guard'

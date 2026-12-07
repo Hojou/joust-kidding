@@ -418,7 +418,7 @@ export class CharacterMesh {
 
   public showCombatNotification(
     text: string,
-    type: 'action' | 'hit' | 'blocked' | 'whiff' | 'clash' | 'disrupted' = 'action',
+    type: 'action' | 'hit' | 'blocked' | 'whiff' | 'clash' | 'disrupted' | 'guard_break' = 'action',
     durationMs = 1500
   ) {
     const w = this.notifyCanvas.width;
@@ -459,6 +459,11 @@ export class CharacterMesh {
         bgColor = 'rgba(217, 119, 6, 0.96)';
         borderColor = '#f59e0b';
         textColor = '#fef3c7';
+        break;
+      case 'guard_break':
+        bgColor = 'rgba(194, 65, 12, 0.96)';
+        borderColor = '#fb923c';
+        textColor = '#ffedd5';
         break;
     }
 

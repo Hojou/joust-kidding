@@ -330,12 +330,14 @@ export function resolveTurn(
 
     // Target is present! Check if target is actively blocking this direction
     const targetGuard = activeGuards[hitTarget.id];
-    const isBlocked =
-      targetGuard &&
+    const meetsGuard =
+      targetGuard !== undefined &&
       (isEqual(targetGuard.guardedTile, combatant.position) ||
         isEqual(targetGuard.guardedTile, originOf(item.actorId)));
+    // Guard Break (ADR 0007): a breaksGuard strike lands through the Block as a hit.
+    const breaksGuard = meetsGuard && actionDef.breaksGuard === true;
 
-    if (isBlocked) {
+    if (meetsGuard && !breaksGuard) {
       // BLOCKED!
       outcomes[item.actorId] = 'blocked';
       outcomes[hitTarget.id] = 'intercepted';
@@ -349,19 +351,22 @@ export function resolveTurn(
         message: `🛡️ BLOCKED! ${hitTarget.name} anticipated and blocked ${combatant.name}'s attack!`,
       });
     } else {
-      // HIT!
+      // HIT! (a Guard Break is a hit too, and Staggers the blocker by its broken outcome)
       hitTarget.health = Math.max(0, hitTarget.health - actionDef.damage);
       outcomes[item.actorId] = 'hit';
+      if (breaksGuard) outcomes[hitTarget.id] = 'broken';
 
       events.push({
         speedTimestamp: item.effectiveSpeed,
-        type: 'strike_hit',
-        badge: 'HIT',
+        type: breaksGuard ? 'strike_guard_break' : 'strike_hit',
+        badge: breaksGuard ? 'GUARD BREAK' : 'HIT',
         actorId: item.actorId,
         targetId: hitTarget.id,
         toPosition: item.targetPos,
         damage: actionDef.damage,
-        message: `💥 HIT! ${combatant.name} struck ${hitTarget.name} for ${actionDef.damage} damage! (${hitTarget.health} HP left)`,
+        message: breaksGuard
+          ? `🔨 GUARD BREAK! ${combatant.name} smashed through ${hitTarget.name}'s Block for ${actionDef.damage} damage! (${hitTarget.health} HP left)`
+          : `💥 HIT! ${combatant.name} struck ${hitTarget.name} for ${actionDef.damage} damage! (${hitTarget.health} HP left)`,
       });
 
       // Disruption: Check if hitTarget was charging a slower attack
@@ -392,7 +397,8 @@ export function resolveTurn(
   for (const item of scheduledList) {
     if (item.actionId === 'block') {
       const combatant = combatantOf(item.actorId);
-      if (outcomes[item.actorId] !== 'intercepted') {
+      const outcome = outcomes[item.actorId];
+      if (outcome !== 'intercepted' && outcome !== 'broken') {
         events.push({
           speedTimestamp: item.effectiveSpeed,
           type: 'block_whiff',

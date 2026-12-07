@@ -13,6 +13,7 @@ import {
   toQueuedAction,
 } from '@game/shared';
 import * as THREE from 'three';
+import { AudioCues } from './audio.js';
 import { NetworkManager } from './network.js';
 import { BoardRenderer } from './renderer/board.js';
 import { CharacterMesh } from './renderer/character.js';
@@ -24,6 +25,7 @@ class GameApp {
   private scene: GameScene;
   private board: BoardRenderer;
   private effects: EffectsManager;
+  private audio = new AudioCues();
   private hud: HudManager;
   private network: NetworkManager;
 
@@ -308,8 +310,9 @@ class GameApp {
         actorMesh.showCombatNotification('⚠️ DISRUPTED!', 'disrupted', 1400);
         await actorMesh.animateBounce();
       } 
-      // 7. Strike Hit
-      else if (event.type === 'strike_hit' && actorMesh) {
+      // 7. Strike Hit, or a Guard Break: a hit through a frontal Block
+      else if ((event.type === 'strike_hit' || event.type === 'strike_guard_break') && actorMesh) {
+        const isGuardBreak = event.type === 'strike_guard_break';
         const isFast = event.damage !== undefined && event.damage < 25;
         const strikeTitle = isFast ? '⚡ Fast Strike (0.15s wind-up)' : '💥 Heavy Strike (0.35s wind-up)';
         actorMesh.showCombatNotification(strikeTitle, 'action', 1200);
@@ -323,10 +326,19 @@ class GameApp {
           if (event.toPosition && event.damage) {
             this.effects.spawnHitSparks(event.toPosition.x, event.toPosition.y);
             this.effects.spawnDamageText(event.toPosition.x, event.toPosition.y, event.damage);
-            this.effects.spawnCombatBadge(event.toPosition.x, event.toPosition.y, 'HIT');
+            this.effects.spawnCombatBadge(
+              event.toPosition.x,
+              event.toPosition.y,
+              isGuardBreak ? 'GUARD BREAK' : 'HIT'
+            );
           }
+          if (isGuardBreak) this.audio.guardBreak();
           if (targetMesh) {
-            targetMesh.showCombatNotification(`💥 HIT -${event.damage} HP`, 'hit', 1300);
+            if (isGuardBreak) {
+              targetMesh.showCombatNotification(`🔨 GUARD BROKEN -${event.damage} HP`, 'guard_break', 1400);
+            } else {
+              targetMesh.showCombatNotification(`💥 HIT -${event.damage} HP`, 'hit', 1300);
+            }
             void targetMesh.animateBounce();
           }
           const updatedTarget = event.targetId
