@@ -3,7 +3,7 @@ import { ActionDefinition } from '../types.js';
 export const STEP_ACTION: ActionDefinition = {
   id: 'step',
   name: 'Step',
-  description: 'Move 1 tile in an orthogonal direction. Contesting a tile triggers a Sumo push or bounce.',
+  description: 'Move 1 tile in an orthogonal direction. Bounces off occupied tiles; the heaviest wins a contested empty tile.',
   windUpTime: 0.15,
   executeTime: 0.20,
   baseSpeed: 0.35,

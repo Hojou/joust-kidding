@@ -859,7 +859,7 @@ export class CharacterMesh {
     });
   }
 
-  // Recoil wobble on Sumo bounce
+  // Recoil wobble when a Step bounces
   public animateBounce(): Promise<void> {
     return new Promise((resolve) => {
       const startTime = performance.now();

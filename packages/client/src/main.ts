@@ -240,27 +240,13 @@ class GameApp {
         await actorMesh.animateStep(event.toPosition, 260);
         this.board.clearHighlight('combat');
       } 
-      // 2. Mutual Bounce / Sumo Push
-      else if (event.type === 'mutual_bounce') {
+      // 2. Bounce: a failed Step. The combatant it bounced off didn't move, so only the actor recoils.
+      else if (event.type === 'step_bounce') {
         if (actorMesh) {
           actorMesh.showCombatNotification('🌀 BOUNCE', 'whiff', 900);
           void actorMesh.animateBounce();
         }
-        if (targetMesh) {
-          targetMesh.showCombatNotification('🌀 BOUNCE', 'whiff', 900);
-          void targetMesh.animateBounce();
-        }
         await new Promise((r) => setTimeout(r, 220));
-      } else if (event.type === 'sumo_push') {
-        if (actorMesh) {
-          actorMesh.showCombatNotification('💥 PUSH!', 'action', 900);
-          void actorMesh.animateStrike();
-        }
-        if (targetMesh) {
-          targetMesh.showCombatNotification('💫 PUSHED!', 'whiff', 900);
-          void targetMesh.animateBounce();
-        }
-        await new Promise((r) => setTimeout(r, 240));
       } 
       // 3. Block Guard
       else if (event.type === 'block_guard' && actorMesh) {
