@@ -56,9 +56,17 @@ _Avoid_: Initiative, speed tier, priority rank
 The cardinal direction (North, South, East, West) a combatant is currently oriented toward, governing the target tile for attacks, movement, and directional defense.
 _Avoid_: Orientation, angle, heading
 
+**Step**:
+The Action that moves a combatant one tile in a cardinal direction. Stagger can delay a Step, but a Step is never Disrupted.
+_Avoid_: Move, walk, dash
+
 **Weight**:
 How heavy a combatant is, which settles who enters an empty tile that several combatants step into at the same moment: the heaviest enters and the rest bounce back, and equal Weight bounces everyone. Weight never moves a combatant off a tile it already stands on.
 _Avoid_: Push Power, knockback, momentum
+
+**Bounce**:
+A Step that fails, leaving the combatant on the tile it stepped from. A Step bounces off a wall, off a combatant who stays on its tile, off the other side of a head-on swap, or off a rival at least as heavy in a contest for an empty tile.
+_Avoid_: Push, sumo push, collision, failed move
 
 **Directional Guard**:
 A defensive Reflex that only neutralizes incoming attacks arriving from the combatant's Facing direction, leaving flanks and rear exposed.
