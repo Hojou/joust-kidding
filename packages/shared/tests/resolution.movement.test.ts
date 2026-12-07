@@ -5,11 +5,13 @@ import {
   Direction,
   Position,
   QueuedAction,
+  ResolutionEventType,
   RoundResolutionResult,
 } from '../src/types.js';
 
 // Movement resolution rules from ADR 0007: Weight (still `pushPower` in code, see #34)
-// only settles contests for an empty tile, and nobody is pushed off a tile they stand on.
+// only settles contests for an empty tile, nobody is pushed off a tile they stand on,
+// and Steps land in Speed order (a Staggered Step arrives late).
 
 function warrior(id: string, position: Position, weight = 2): Combatant {
   return {
@@ -22,11 +24,24 @@ function warrior(id: string, position: Position, weight = 2): Combatant {
     maxHealth: 100,
     pushPower: weight,
     isAlive: true,
+    stagger: 0,
   };
 }
 
 function step(combatantId: string, direction: Direction): QueuedAction {
   return { combatantId, actionId: 'step', direction };
+}
+
+function staggered(combatant: Combatant, stagger: number): Combatant {
+  return { ...combatant, stagger };
+}
+
+/** When each actor's event of this type happened, as `actor@speed`, sorted. */
+function timings(result: RoundResolutionResult, type: ResolutionEventType): string[] {
+  return result.events
+    .filter((e) => e.type === type)
+    .map((e) => `${e.actorId}@${e.speedTimestamp}`)
+    .sort();
 }
 
 function resolve(combatants: Combatant[], actions: QueuedAction[]): RoundResolutionResult {
@@ -173,5 +188,69 @@ describe('Movement resolution (ADR 0007)', () => {
     expect(positionOf(result, 'a')).toEqual({ x: 0, y: 3 });
     expect(bounces(result)).toEqual(['a->wall']);
     expect(movers(result)).toEqual([]);
+  });
+
+  it('lands a Staggered Step at its own Speed', () => {
+    const result = resolve([staggered(warrior('a', { x: 2, y: 3 }), 0.15)], [step('a', 'N')]);
+
+    expect(positionOf(result, 'a')).toEqual({ x: 2, y: 2 });
+    expect(timings(result, 'step_move')).toEqual(['a@0.5']);
+  });
+
+  it('lets an un-Staggered Step win an empty tile from a heavier Staggered Step', () => {
+    const result = resolve(
+      [staggered(warrior('a', { x: 2, y: 3 }, 5), 0.15), warrior('b', { x: 4, y: 3 }, 2)],
+      [step('a', 'E'), step('b', 'W')]
+    );
+
+    expect(positionOf(result, 'a')).toEqual({ x: 2, y: 3 });
+    expect(positionOf(result, 'b')).toEqual({ x: 3, y: 3 });
+    expect(bounces(result)).toEqual(['a->b']);
+    expect(timings(result, 'step_move')).toEqual(['b@0.35']);
+    expect(timings(result, 'step_bounce')).toEqual(['a@0.5']);
+  });
+
+  it('bounces a Step into a tile whose occupant has not yet left it on a Staggered Step', () => {
+    const result = resolve(
+      [warrior('a', { x: 2, y: 3 }), staggered(warrior('o', { x: 3, y: 3 }), 0.15)],
+      [step('a', 'E'), step('o', 'E')]
+    );
+
+    expect(positionOf(result, 'a')).toEqual({ x: 2, y: 3 });
+    expect(positionOf(result, 'o')).toEqual({ x: 4, y: 3 });
+    expect(bounces(result)).toEqual(['a->o']);
+    expect(timings(result, 'step_bounce')).toEqual(['a@0.35']);
+    expect(timings(result, 'step_move')).toEqual(['o@0.5']);
+  });
+
+  it('lets a Staggered Step into a tile an earlier Step already left', () => {
+    const result = resolve(
+      [staggered(warrior('a', { x: 2, y: 3 }), 0.15), warrior('o', { x: 3, y: 3 })],
+      [step('a', 'E'), step('o', 'E')]
+    );
+
+    expect(positionOf(result, 'a')).toEqual({ x: 3, y: 3 });
+    expect(positionOf(result, 'o')).toEqual({ x: 4, y: 3 });
+    expect(timings(result, 'step_move')).toEqual(['a@0.5', 'o@0.35']);
+  });
+
+  it('hits a combatant whose Staggered Step lands after the strike', () => {
+    const result = resolve(
+      [warrior('a', { x: 3, y: 3 }), staggered(warrior('b', { x: 4, y: 3 }), 0.25)],
+      [{ combatantId: 'a', actionId: 'strike_heavy', direction: 'E' }, step('b', 'E')]
+    );
+
+    expect(result.updatedCombatants.b?.health).toBe(65);
+    expect(positionOf(result, 'b')).toEqual({ x: 5, y: 3 });
+  });
+
+  it('whiffs on a combatant whose Step lands at the same Speed as the strike', () => {
+    const result = resolve(
+      [warrior('a', { x: 3, y: 3 }), staggered(warrior('b', { x: 4, y: 3 }), 0.15)],
+      [{ combatantId: 'a', actionId: 'strike_heavy', direction: 'E' }, step('b', 'E')]
+    );
+
+    expect(result.updatedCombatants.b?.health).toBe(100);
+    expect(result.events.map((e) => e.type)).toContain('strike_miss');
   });
 });

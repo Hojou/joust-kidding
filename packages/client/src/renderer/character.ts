@@ -18,7 +18,6 @@ export class CharacterMesh {
 
   private healthBarFill!: THREE.Mesh;
   private isSelf: boolean;
-  private auraMesh!: THREE.Mesh;
   private shieldMesh!: THREE.Mesh;
   private rightArm!: THREE.Mesh;
   private leftArm!: THREE.Mesh;
@@ -54,7 +53,6 @@ export class CharacterMesh {
 
     this.buildLowPolyModel(isSelf);
     this.buildHealthBar();
-    this.buildAura();
     this.buildActionNotification();
     this.buildPlanningTelegraph();
 
@@ -236,22 +234,6 @@ export class CharacterMesh {
     }
 
     this.drawLabel(this.combatant.health, this.combatant.maxHealth);
-  }
-
-  private buildAura() {
-    // Glowing radiant aura ring around character base for Advantage
-    const auraGeo = new THREE.RingGeometry(0.38, 0.58, 32);
-    const auraMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.85,
-    });
-    this.auraMesh = new THREE.Mesh(auraGeo, auraMat);
-    this.auraMesh.rotation.x = -Math.PI / 2;
-    this.auraMesh.position.y = 0.04;
-    this.auraMesh.visible = false;
-    this.group.add(this.auraMesh);
   }
 
   private buildActionNotification() {
@@ -612,17 +594,6 @@ export class CharacterMesh {
       this.overheadGroup.quaternion.copy(camera.quaternion);
       this.overheadGroup.visible = true;
 
-      // Pulse Advantage glowing aura
-      if (this.combatant.hasAdvantage) {
-        this.auraMesh.visible = true;
-        const now = performance.now() * 0.005;
-        const pulse = 0.65 + Math.sin(now) * 0.3;
-        (this.auraMesh.material as THREE.MeshBasicMaterial).opacity = pulse;
-        this.auraMesh.scale.setScalar(0.95 + Math.sin(now) * 0.1);
-      } else {
-        this.auraMesh.visible = false;
-      }
-
       // Planning telegraph billboard subtle breathing pulse
       if (this.telegraphMesh.visible) {
         const pulse = 1.0 + Math.sin(performance.now() * 0.006) * 0.03;
@@ -640,7 +611,6 @@ export class CharacterMesh {
       }
     } else {
       this.overheadGroup.visible = false;
-      this.auraMesh.visible = false;
       this.telegraphMesh.visible = false;
     }
   }

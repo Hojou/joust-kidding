@@ -263,7 +263,7 @@ class GameApp {
           this.board.setHighlight(event.toPosition.x, event.toPosition.y, 0x06b6d4, 'combat');
         }
         if (targetMesh) {
-          targetMesh.showCombatNotification('🛡️ BLOCKED! ✨ Advantage', 'blocked', 1400);
+          targetMesh.showCombatNotification('🛡️ BLOCKED!', 'blocked', 1400);
           void targetMesh.animateBlock();
         }
         const isFast = event.damage !== undefined ? event.damage < 25 : false;

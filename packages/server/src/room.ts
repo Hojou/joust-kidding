@@ -54,6 +54,7 @@ export class GameRoom {
       maxHealth: WARRIOR_CLASS.maxHealth,
       pushPower: WARRIOR_CLASS.basePushPower,
       isAlive: true,
+      stagger: 0,
       isBot: false,
     };
 
@@ -109,6 +110,7 @@ export class GameRoom {
       maxHealth: WARRIOR_CLASS.maxHealth,
       pushPower: WARRIOR_CLASS.basePushPower,
       isAlive: true,
+      stagger: 0,
       isBot: true,
       isDummy,
     };
@@ -191,8 +193,7 @@ export class GameRoom {
     for (const [i, c] of Object.values(this.combatants).entries()) {
       c.health = c.maxHealth;
       c.isAlive = true;
-      c.hasAdvantage = false;
-      c.isStaggered = false;
+      c.stagger = 0;
       const spawn = c.isDummy
         ? { pos: { x: 2, y: 3 }, facing: 'W' as const }
         : (STARTING_SPAWNS[i] || {
