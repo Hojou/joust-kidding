@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveTurn } from '../src/engine/resolution.js';
-import { Combatant, QueuedAction } from '../src/types.js';
+import { ActionChoice, Combatant, QueuedAction } from '../src/types.js';
 
 describe('Resolution Pipeline', () => {
   const warriorA: Combatant = {
@@ -37,7 +37,7 @@ describe('Resolution Pipeline', () => {
     };
     const actions: Record<string, QueuedAction> = {
       p1: { combatantId: 'p1', actionId: 'strike_heavy', direction: 'E' },
-      p2: { combatantId: 'p2', actionId: 'step', direction: 'STAY' },
+      p2: { combatantId: 'p2', actionId: 'hold' },
     };
 
     const result = resolveTurn(1, combatants, actions, 7, 7);
@@ -191,17 +191,16 @@ describe('Resolution Pipeline', () => {
     expect(result.events.some((e) => e.badge === 'CLASH')).toBe(true);
   });
 
-  it('reads facing direction for block when no direction or STAY direction is issued', () => {
+  it('reads facing direction for strike and block when no direction is issued', () => {
     // A at (3, 3) facing E, B at (4, 3) facing W
     const combatants = {
       p1: { ...warriorA, position: { x: 3, y: 3 }, facing: 'E' as const },
       p2: { ...warriorB, position: { x: 4, y: 3 }, facing: 'W' as const },
     };
-    // p1 attacks facing E without specifying direction (or with STAY)
-    // p2 blocks facing W without specifying direction (or with STAY)
-    const actions: Record<string, QueuedAction> = {
-      p1: { combatantId: 'p1', actionId: 'strike_fast', direction: 'STAY' },
-      p2: { combatantId: 'p2', actionId: 'block' },
+    // p1 attacks facing E and p2 blocks facing W, neither specifying a direction
+    const actions: Record<string, ActionChoice> = {
+      p1: { actionId: 'strike_fast' },
+      p2: { actionId: 'block' },
     };
 
     const result = resolveTurn(1, combatants, actions, 7, 7);
@@ -219,9 +218,9 @@ describe('Resolution Pipeline', () => {
       p2: { ...warriorB, position: { x: 4, y: 3 }, facing: 'W' as const },
     };
     // p1 attacks with no direction given; p2 does not block
-    const actions: Record<string, QueuedAction> = {
-      p1: { combatantId: 'p1', actionId: 'strike_fast' },
-      p2: { combatantId: 'p2', actionId: 'step', direction: 'STAY' },
+    const actions: Record<string, ActionChoice> = {
+      p1: { actionId: 'strike_fast' },
+      p2: { actionId: 'hold' },
     };
 
     const result = resolveTurn(1, combatants, actions, 7, 7);
@@ -275,7 +274,7 @@ describe('Resolution Pipeline', () => {
     const combatants = { p1: player, dummy_1: dummy };
     const actions: Record<string, QueuedAction> = {
       p1: { combatantId: 'p1', actionId: 'strike_fast', direction: 'E' },
-      dummy_1: { combatantId: 'dummy_1', actionId: 'step', direction: 'STAY' },
+      dummy_1: { combatantId: 'dummy_1', actionId: 'hold' },
     };
 
     const result = resolveTurn(1, combatants, actions, 7, 7);

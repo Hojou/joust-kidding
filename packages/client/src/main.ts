@@ -1,13 +1,16 @@
 import {
+  ActionChoice,
   ACTIONS,
   Combatant,
   Direction,
   getDirectionTowards,
-  getNeighbor,
-  QueuedAction,
+  HOLD,
+  MapSize,
+  NormalizedAction,
+  normalizeAction,
   RoundResolutionResult,
   ServerMessage,
-  STEP_ACTION,
+  toQueuedAction,
 } from '@game/shared';
 import * as THREE from 'three';
 import { NetworkManager } from './network.js';
@@ -28,7 +31,9 @@ class GameApp {
   private myPlayerId: string | null = null;
 
   private selectedAction = 'step';
-  private selectedDirection: Direction = 'STAY';
+  /** `undefined`: no direction picked, so Step means Hold and anything else uses Facing. */
+  private selectedDirection: Direction | undefined = undefined;
+  private mapSize: MapSize = { width: 7, height: 7 };
   private isResolvingPhase = false;
   private currentPhase = 'waiting';
   private combatantCount = 1;
@@ -52,10 +57,7 @@ class GameApp {
       onActionSelect: (actionId) => {
         if (this.isResolvingPhase) return;
         this.selectedAction = actionId;
-        const effectiveDir = this.getEffectiveDirection();
-        if (effectiveDir !== 'STAY') {
-          this.hud.setDirection(effectiveDir);
-        }
+        this.showPlannedDirection();
         this.updateTargetHighlight();
         this.autoCommitAction();
       },
@@ -67,7 +69,7 @@ class GameApp {
       },
       onCancel: () => {
         if (this.isResolvingPhase) return;
-        this.selectedDirection = 'STAY';
+        this.selectedDirection = undefined;
         this.selectedAction = 'step';
         this.board.clearHighlight('player');
         this.board.clearTargetTelegraph();
@@ -88,7 +90,7 @@ class GameApp {
           char.clearPlanningIntent();
         }
         this.selectedAction = 'step';
-        this.selectedDirection = 'STAY';
+        this.selectedDirection = undefined;
         this.hud.resetSelection();
         this.hud.setCommitted(false);
         this.network.send({ type: 'start_round' });
@@ -113,6 +115,7 @@ class GameApp {
   private handleServerMessage(msg: ServerMessage) {
     if (msg.type === 'state_sync') {
       this.currentPhase = msg.state.phase;
+      this.mapSize = { width: msg.state.gridWidth, height: msg.state.gridHeight };
       this.combatantCount = Object.keys(msg.state.combatants).length;
       this.isResolvingPhase = msg.state.phase === 'resolution';
       this.syncCombatants(msg.state.combatants);
@@ -149,7 +152,7 @@ class GameApp {
           char.clearPlanningIntent();
         }
         this.selectedAction = 'step';
-        this.selectedDirection = 'STAY';
+        this.selectedDirection = undefined;
         this.hud.resetSelection();
         this.hud.setCommitted(false);
         this.updateTargetHighlight();
@@ -363,18 +366,25 @@ class GameApp {
     }
   }
 
-  private getEffectiveDirection(): Direction {
-    if (!this.myPlayerId) return this.selectedDirection;
-    const myChar = this.characters.get(this.myPlayerId);
-    const facing = (myChar?.combatant.facing && myChar.combatant.facing !== 'STAY')
-      ? myChar.combatant.facing
-      : 'E';
+  /** The selection as a choice: Step with no direction picked means Hold. */
+  private currentChoice(): ActionChoice {
+    if (this.selectedAction === 'step' && this.selectedDirection === undefined) return HOLD;
+    return { actionId: this.selectedAction, direction: this.selectedDirection };
+  }
 
-    // If it's a directional combat action (not step) and direction is STAY, read the facing direction
-    if (this.selectedAction !== 'step' && this.selectedDirection === 'STAY') {
-      return facing;
+  /** The current choice run through the shared rules, so the telegraph matches the engine. */
+  private plannedAction(): NormalizedAction | undefined {
+    const myChar = this.myPlayerId ? this.characters.get(this.myPlayerId) : undefined;
+    if (!myChar) return undefined;
+    return normalizeAction(myChar.combatant, this.currentChoice(), this.mapSize);
+  }
+
+  /** Lights the D-pad button for the direction the planned Action will use. */
+  private showPlannedDirection() {
+    const planned = this.plannedAction();
+    if (planned?.accepted && planned.action.actionId !== HOLD.actionId) {
+      this.hud.setDirection(planned.action.direction);
     }
-    return this.selectedDirection;
   }
 
   private updateTargetHighlight() {
@@ -386,17 +396,17 @@ class GameApp {
       return;
     }
 
-    const effectiveDir = this.getEffectiveDirection();
-
-    if (effectiveDir === 'STAY') {
+    // Hold and rejected choices (e.g. a Step off the Map) show no telegraph.
+    const planned = this.plannedAction();
+    const actionDef = planned?.accepted ? ACTIONS[planned.action.actionId] : undefined;
+    if (!planned?.accepted || !actionDef || planned.action.actionId === HOLD.actionId) {
       this.board.clearHighlight('player');
       this.board.clearTargetTelegraph();
       myChar.clearPlanningIntent();
       return;
     }
 
-    const targetPos = getNeighbor(myChar.combatant.position, effectiveDir);
-    const actionDef = ACTIONS[this.selectedAction] ?? STEP_ACTION;
+    const { direction: effectiveDir, target: targetPos } = planned.action;
     const windUp = actionDef.windUpTime;
 
     // 1. Telegraph directly on Character (Wind-Up Ready Stance & Overhead Billboard)
@@ -425,22 +435,25 @@ class GameApp {
 
   private autoCommitAction() {
     if (!this.myPlayerId || this.isResolvingPhase) return;
-    const effectiveDir = this.getEffectiveDirection();
-
-    const action: QueuedAction = {
-      combatantId: this.myPlayerId,
-      actionId: this.selectedAction,
-      direction: effectiveDir,
-    };
-    this.network.send({ type: 'lock_in', action });
+    const planned = this.plannedAction();
+    if (!planned) return;
+    // A rejected choice is never sent; the previous Lock-In stands. Showing why is #33.
+    if (!planned.accepted) {
+      console.info(`[Client] Choice not locked in: ${planned.reason}`);
+      return;
+    }
+    const { action } = planned;
+    this.network.send({ type: 'lock_in', action: toQueuedAction(this.myPlayerId, action) });
 
     let actionName = 'STEP';
-    if (this.selectedAction === 'strike_fast') actionName = 'FAST STRIKE';
-    else if (this.selectedAction === 'strike_heavy') actionName = 'HEAVY STRIKE';
-    else if (this.selectedAction === 'block') actionName = 'BLOCK';
+    if (action.actionId === 'strike_fast') actionName = 'FAST STRIKE';
+    else if (action.actionId === 'strike_heavy') actionName = 'HEAVY STRIKE';
+    else if (action.actionId === 'block') actionName = 'BLOCK';
 
-    const dirName = effectiveDir === 'STAY' ? 'STAY' : effectiveDir;
-    this.hud.setCommitted(true, `${actionName} → ${dirName}`);
+    this.hud.setCommitted(
+      true,
+      action.actionId === HOLD.actionId ? 'HOLD' : `${actionName} → ${action.direction}`
+    );
   }
 
   private onMouseMove(event: MouseEvent) {
@@ -465,7 +478,7 @@ class GameApp {
       if (myChar && myChar.combatant.isAlive) {
         // Use getDirectionTowards so clicking on enemies/tiles in that direction cleanly aims & commits!
         const dir = getDirectionTowards(myChar.combatant.position, { x: tx, y: ty });
-        if (dir !== 'STAY') {
+        if (dir) {
           this.selectedDirection = dir;
           this.hud.setDirection(dir);
           this.updateTargetHighlight();
@@ -503,8 +516,7 @@ class GameApp {
     if (gp.buttons[2]?.pressed && !this.lastGamepadButtons[2] && !this.isResolvingPhase) {
       this.selectedAction = 'strike_fast';
       this.hud.setAction('strike_fast');
-      const effectiveDir = this.getEffectiveDirection();
-      if (effectiveDir !== 'STAY') this.hud.setDirection(effectiveDir);
+      this.showPlannedDirection();
       this.updateTargetHighlight();
       this.autoCommitAction();
     }
@@ -512,8 +524,7 @@ class GameApp {
     if (gp.buttons[3]?.pressed && !this.lastGamepadButtons[3] && !this.isResolvingPhase) {
       this.selectedAction = 'strike_heavy';
       this.hud.setAction('strike_heavy');
-      const effectiveDir = this.getEffectiveDirection();
-      if (effectiveDir !== 'STAY') this.hud.setDirection(effectiveDir);
+      this.showPlannedDirection();
       this.updateTargetHighlight();
       this.autoCommitAction();
     }
@@ -521,14 +532,13 @@ class GameApp {
     if (gp.buttons[1]?.pressed && !this.lastGamepadButtons[1] && !this.isResolvingPhase) {
       this.selectedAction = 'block';
       this.hud.setAction('block');
-      const effectiveDir = this.getEffectiveDirection();
-      if (effectiveDir !== 'STAY') this.hud.setDirection(effectiveDir);
+      this.showPlannedDirection();
       this.updateTargetHighlight();
       this.autoCommitAction();
     }
     // Button 0 (A / South): Cancel
     if (gp.buttons[0]?.pressed && !this.lastGamepadButtons[0] && !this.isResolvingPhase) {
-      this.selectedDirection = 'STAY';
+      this.selectedDirection = undefined;
       this.selectedAction = 'step';
       this.hud.resetSelection();
       this.board.clearHighlight('player');

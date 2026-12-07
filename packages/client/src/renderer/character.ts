@@ -7,7 +7,6 @@ const DIR_YAW: Record<Direction, number> = {
   S: 0,
   E: Math.PI / 2,
   W: -Math.PI / 2,
-  STAY: 0,
 };
 
 export class CharacterMesh {
@@ -279,9 +278,7 @@ export class CharacterMesh {
   }
 
   public setPlanningIntent(actionId: string, dir: Direction, windUpTime = 0.15) {
-    if (dir !== 'STAY') {
-      this.updateFacing(dir);
-    }
+    this.updateFacing(dir);
 
     // Apply Real-time Wind-Up Telegraph Stance on 3D character model
     if (actionId === 'strike_fast') {
@@ -313,7 +310,7 @@ export class CharacterMesh {
       this.rightArm.rotation.x = -0.3;
       this.swordGroup.rotation.x = 0.4;
       this.swordGroup.position.set(0.24, 0.35, 0.05);
-    } else if (actionId === 'step' && dir !== 'STAY') {
+    } else if (actionId === 'step') {
       // Sprinter anticipation lean forward
       this.modelGroup.position.y = -0.02;
       this.modelGroup.rotation.x = 0.22;
@@ -357,8 +354,8 @@ export class CharacterMesh {
         borderColor = '#06b6d4';
         textColor = '#cffafe';
       } else if (actionId === 'step') {
-        actionName = dir === 'STAY' ? 'HOLD POSITION' : 'STEP MOVE';
-        icon = dir === 'STAY' ? '⏸️' : '🚶';
+        actionName = 'STEP MOVE';
+        icon = '🚶';
         bgColor = 'rgba(30, 58, 138, 0.96)';
         borderColor = '#3b82f6';
         textColor = '#eff6ff';
@@ -385,7 +382,7 @@ export class CharacterMesh {
       ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
       ctx.shadowBlur = 5;
 
-      const dirStr = dir === 'STAY' ? 'STAY' : `[${dir}]`;
+      const dirStr = `[${dir}]`;
       ctx.font = '900 24px system-ui, sans-serif';
       ctx.fillStyle = '#ffffff';
       ctx.fillText(`${icon} ${actionName} → ${dirStr}`, w / 2, h / 2 - 12);
@@ -565,10 +562,8 @@ export class CharacterMesh {
   }
 
   public updateFacing(dir: Direction) {
-    if (dir !== 'STAY') {
-      this.modelGroup.rotation.y = DIR_YAW[dir];
-      this.combatant.facing = dir;
-    }
+    this.modelGroup.rotation.y = DIR_YAW[dir];
+    this.combatant.facing = dir;
   }
 
   // Reset when revived or restarted

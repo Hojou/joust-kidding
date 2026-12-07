@@ -3,7 +3,8 @@ export interface Position {
   y: number;
 }
 
-export type Direction = 'N' | 'S' | 'E' | 'W' | 'STAY';
+/** A cardinal direction. Standing still is the Hold Action, not a direction. */
+export type Direction = 'N' | 'S' | 'E' | 'W';
 
 /**
  * How an Action turned out for its own actor (ADR 0007). Strikes: hit, blocked, whiff,
@@ -18,6 +19,12 @@ export type ActionOutcome =
   | 'intercepted'
   | 'moved'
   | 'bounced';
+
+/** Width and height of the Map, in tiles. */
+export interface MapSize {
+  width: number;
+  height: number;
+}
 
 export interface ActionDefinition {
   id: string;
@@ -62,12 +69,22 @@ export interface Combatant {
   stagger: number;
 }
 
-export interface QueuedAction {
-  combatantId: string;
+/**
+ * A player's choice of Action before it is checked: an action id plus an optional
+ * direction. A missing direction is filled in from the combatant's Facing.
+ */
+export interface ActionChoice {
   actionId: string;
   direction?: Direction;
-  targetPosition?: Position;
 }
+
+/**
+ * A Lock-In as sent over the wire. Every Action except Hold names its direction, so the
+ * server never fills one in.
+ */
+export type QueuedAction =
+  | { combatantId: string; actionId: 'hold' }
+  | { combatantId: string; actionId: string; direction: Direction };
 
 export type PhaseType = 'waiting' | 'planning' | 'resolution' | 'round_over';
 
@@ -84,7 +101,7 @@ export type CombatBadgeType = 'HIT' | 'BLOCKED' | 'WHIFF' | 'CLASH' | 'DISRUPTED
 // Resolution Events for animations and FX
 export type ResolutionEventType = 
   | 'step_move'
-  | 'step_bounce' // a failed Step; targetId names the combatant it bounced off (none for a wall)
+  | 'step_bounce' // a failed Step; targetId names the combatant it bounced off
   | 'strike_hit'
   | 'strike_miss'
   | 'strike_blocked'

@@ -32,6 +32,10 @@ function step(combatantId: string, direction: Direction): QueuedAction {
   return { combatantId, actionId: 'step', direction };
 }
 
+function hold(combatantId: string): QueuedAction {
+  return { combatantId, actionId: 'hold' };
+}
+
 function staggered(combatant: Combatant, stagger: number): Combatant {
   return { ...combatant, stagger };
 }
@@ -62,7 +66,7 @@ function positionOf(result: RoundResolutionResult, id: string): Position | undef
 function bounces(result: RoundResolutionResult): string[] {
   return result.events
     .filter((e) => e.type === 'step_bounce')
-    .map((e) => `${e.actorId}->${e.targetId ?? 'wall'}`)
+    .map((e) => `${e.actorId}->${e.targetId ?? 'nobody'}`)
     .sort();
 }
 
@@ -77,7 +81,7 @@ describe('Movement resolution (ADR 0007)', () => {
   it('bounces a heavier Step into a combatant standing still', () => {
     const result = resolve(
       [warrior('a', { x: 2, y: 3 }, 5), warrior('b', { x: 3, y: 3 }, 2)],
-      [step('a', 'E'), step('b', 'STAY')]
+      [step('a', 'E'), hold('b')]
     );
 
     expect(positionOf(result, 'a')).toEqual({ x: 2, y: 3 });
@@ -182,12 +186,12 @@ describe('Movement resolution (ADR 0007)', () => {
     expect(movers(result)).toEqual(['b', 'c']);
   });
 
-  it('bounces a Step into an arena wall without naming a combatant', () => {
-    const result = resolve([warrior('a', { x: 0, y: 3 })], [step('a', 'W')]);
+  it('treats a Step off the Map as Hold: no bounce, no Stagger', () => {
+    const result = resolve([staggered(warrior('a', { x: 0, y: 3 }), 0.15)], [step('a', 'W')]);
 
     expect(positionOf(result, 'a')).toEqual({ x: 0, y: 3 });
-    expect(bounces(result)).toEqual(['a->wall']);
-    expect(movers(result)).toEqual([]);
+    expect(result.events).toEqual([]);
+    expect(result.updatedCombatants.a?.stagger).toBe(0);
   });
 
   it('lands a Staggered Step at its own Speed', () => {

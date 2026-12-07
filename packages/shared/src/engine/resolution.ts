@@ -1,15 +1,16 @@
-import { ACTIONS, STEP_ACTION } from '../config/actions.js';
+import { ACTIONS } from '../config/actions.js';
 import {
+  ActionChoice,
   ActionDefinition,
   ActionOutcome,
   Combatant,
   Direction,
   Position,
-  QueuedAction,
   ResolutionEvent,
   RoundResolutionResult,
 } from '../types.js';
-import { getNeighbor, isEqual, isWithinBounds } from './grid.js';
+import { holdAction, normalizeAction } from './actionChoice.js';
+import { isEqual } from './grid.js';
 import { requireEntry } from './lookup.js';
 
 interface ScheduledAction {
@@ -38,8 +39,8 @@ function tileKey(pos: Position): string {
 
 /**
  * Decides which of the Steps landing at one Speed fail (ADR 0007). Returns each failed
- * Step's actor mapped to the combatant it bounced off, or to `undefined` for an arena
- * wall. Steps not in the map land.
+ * Step's actor mapped to the combatant it bounced off. Steps not in the map land. Every
+ * Step targets a tile that can be entered; `normalizeAction` rejects the rest.
  *
  * - Nobody is pushed off a tile they stand on: a Step into a tile whose occupant stays
  *   (not stepping at this Speed, or its own Step failed) bounces, and so does a head-on
@@ -53,21 +54,15 @@ function tileKey(pos: Position): string {
  */
 function resolveSteps(
   attempts: readonly StepAttempt[],
-  occupants: ReadonlyMap<string, string>,
-  gridWidth: number,
-  gridHeight: number
-): Map<string, string | undefined> {
-  const bounced = new Map<string, string | undefined>();
+  occupants: ReadonlyMap<string, string>
+): Map<string, string> {
+  const bounced = new Map<string, string>();
   const attemptOf = new Map(attempts.map((a) => [a.id, a]));
-  const bounce = (id: string, blockerId: string | undefined) => {
+  const bounce = (id: string, blockerId: string) => {
     if (!bounced.has(id)) bounced.set(id, blockerId);
   };
   const occupantStays = (occupantId: string) =>
     !attemptOf.has(occupantId) || bounced.has(occupantId);
-
-  for (const a of attempts) {
-    if (!isWithinBounds(a.target, gridWidth, gridHeight)) bounce(a.id, undefined);
-  }
 
   for (;;) {
     const bouncedBefore = bounced.size;
@@ -108,7 +103,7 @@ function resolveSteps(
   // tile's occupant stayed, and that occupant is what really kept the loser out.
   for (const [id, blockerId] of bounced) {
     const attempt = attemptOf.get(id);
-    const rival = blockerId === undefined ? undefined : attemptOf.get(blockerId);
+    const rival = attemptOf.get(blockerId);
     if (!attempt || !rival || !bounced.has(rival.id) || !isEqual(rival.target, attempt.target)) {
       continue;
     }
@@ -119,10 +114,14 @@ function resolveSteps(
   return bounced;
 }
 
+/**
+ * Resolves one Combat Cycle. `actions` maps combatant id to its Lock-In; a missing or
+ * illegal one (see `normalizeAction`) becomes Hold.
+ */
 export function resolveTurn(
   turnNumber: number,
   combatants: Record<string, Combatant>,
-  actions: Record<string, QueuedAction>,
+  actions: Readonly<Record<string, ActionChoice>>,
   gridWidth: number,
   gridHeight: number
 ): RoundResolutionResult {
@@ -138,7 +137,7 @@ export function resolveTurn(
   // How each Action turned out; sets its actor's Stagger for the next Combat Cycle.
   const outcomes: Record<string, ActionOutcome> = {};
 
-  // 1. Prepare scheduled actions and calculate effective speeds
+  // 1. Schedule each combatant's Action: its direction, target tile and Speed
   const scheduledMap: Record<string, ScheduledAction> = {};
   const originPositions: Record<string, Position> = {};
   // Filled for every alive combatant in step 1; intended positions in step 2.
@@ -149,42 +148,24 @@ export function resolveTurn(
     const combatant = combatantOf(id);
     originPositions[id] = { ...combatant.position };
 
-    const action = actions[id] ?? {
-      combatantId: id,
-      actionId: 'step',
-      direction: 'STAY',
-    };
-
-    const actionDef = ACTIONS[action.actionId] ?? STEP_ACTION;
-
-    // Update facing if non-STAY direction given
-    let dir: Direction;
-    if (action.direction && action.direction !== 'STAY') {
-      combatant.facing = action.direction;
-      dir = action.direction;
-    } else if (actionDef.id === 'step') {
-      dir = 'STAY';
-    } else {
-      // Directional actions (block, strike_fast, strike_heavy) read the facing direction
-      dir = combatant.facing !== 'STAY' ? combatant.facing : 'E';
-    }
-
-    // Speed is the base Speed plus any Stagger, if Stagger applies to this Action.
-    const delay = actionDef.staggerApplies ? combatant.stagger : 0;
-    const speed = Math.round((actionDef.baseSpeed + delay) * 1000) / 1000;
+    const choice = actions[id];
+    const normalized = choice && normalizeAction(combatant, choice, {
+      width: gridWidth,
+      height: gridHeight,
+    });
+    const action = normalized?.accepted ? normalized.action : holdAction(combatant);
+    combatant.facing = action.direction;
 
     // Stagger lasts one Combat Cycle, so an Action it doesn't apply to still uses it up (ADR 0007).
     combatant.stagger = 0;
 
-    const targetPos = getNeighbor(combatant.position, dir);
-
     scheduledMap[id] = {
       actorId: id,
-      actionId: actionDef.id,
-      def: actionDef,
-      effectiveSpeed: speed,
-      direction: dir,
-      targetPos,
+      actionId: action.actionId,
+      def: requireEntry(ACTIONS, action.actionId, 'action definition'),
+      effectiveSpeed: action.speed,
+      direction: action.direction,
+      targetPos: action.target,
       originPos: { ...combatant.position },
       intendedMovePos: { ...combatant.position },
       isDisrupted: false,
@@ -201,7 +182,7 @@ export function resolveTurn(
   }
   const steps = aliveIds
     .map((id) => scheduledOf(id))
-    .filter((s) => s.actionId === 'step' && s.direction !== 'STAY');
+    .filter((s) => s.actionId === 'step');
   const stepSpeeds = [...new Set(steps.map((s) => s.effectiveSpeed))].sort((a, b) => a - b);
   for (const speed of stepSpeeds) {
     const attempts: StepAttempt[] = steps
@@ -213,17 +194,17 @@ export function resolveTurn(
         weight: combatantOf(s.actorId).pushPower,
       }));
     const occupants = new Map(aliveIds.map((id) => [tileKey(intendedOf(id)), id]));
-    const bounced = resolveSteps(attempts, occupants, gridWidth, gridHeight);
+    const bounced = resolveSteps(attempts, occupants);
 
     for (const attempt of attempts) {
-      if (!bounced.has(attempt.id)) {
+      const blockerId = bounced.get(attempt.id);
+      if (blockerId === undefined) {
         intendedPositions[attempt.id] = { ...attempt.target };
         outcomes[attempt.id] = 'moved';
         continue;
       }
       outcomes[attempt.id] = 'bounced';
       const name = combatantOf(attempt.id).name;
-      const blockerId = bounced.get(attempt.id);
       events.push({
         speedTimestamp: speed,
         type: 'step_bounce',
@@ -231,10 +212,7 @@ export function resolveTurn(
         targetId: blockerId,
         fromPosition: attempt.origin,
         toPosition: attempt.origin,
-        message:
-          blockerId === undefined
-            ? `${name} stepped into an arena wall and stayed put.`
-            : `${name} bounced off ${combatantOf(blockerId).name} and stayed put.`,
+        message: `${name} bounced off ${combatantOf(blockerId).name} and stayed put.`,
       });
     }
   }
