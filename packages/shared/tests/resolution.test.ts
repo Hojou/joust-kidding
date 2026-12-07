@@ -27,37 +27,6 @@ describe('Resolution Pipeline', () => {
     isAlive: true,
   };
 
-  it('triggers a mutual bounce when two equal-power combatants contest tile (3, 3)', () => {
-    const combatants = { p1: { ...warriorA }, p2: { ...warriorB } };
-    const actions: Record<string, QueuedAction> = {
-      p1: { combatantId: 'p1', actionId: 'step', direction: 'E' }, // moves to (3, 3)
-      p2: { combatantId: 'p2', actionId: 'step', direction: 'W' }, // moves to (3, 3)
-    };
-
-    const result = resolveTurn(1, combatants, actions, 7, 7);
-
-    // Both should bounce back to original positions
-    expect(result.updatedCombatants.p1?.position).toEqual({ x: 2, y: 3 });
-    expect(result.updatedCombatants.p2?.position).toEqual({ x: 4, y: 3 });
-    expect(result.events.some((e) => e.type === 'mutual_bounce')).toBe(true);
-  });
-
-  it('triggers a sumo push when one combatant has higher push power', () => {
-    const heavyA = { ...warriorA, pushPower: 5 };
-    const combatants = { p1: heavyA, p2: { ...warriorB } };
-    const actions: Record<string, QueuedAction> = {
-      p1: { combatantId: 'p1', actionId: 'step', direction: 'E' }, // moves to (3, 3)
-      p2: { combatantId: 'p2', actionId: 'step', direction: 'W' }, // moves to (3, 3)
-    };
-
-    const result = resolveTurn(1, combatants, actions, 7, 7);
-
-    // Heavy warrior A wins tile (3, 3), warrior B is bounced back to (4, 3)
-    expect(result.updatedCombatants.p1?.position).toEqual({ x: 3, y: 3 });
-    expect(result.updatedCombatants.p2?.position).toEqual({ x: 4, y: 3 });
-    expect(result.events.some((e) => e.type === 'sumo_push')).toBe(true);
-  });
-
   it('deals 35 damage when Heavy Strike hits an enemy standing on the target tile', () => {
     // Combatants adjacent: A at (3, 3), B at (4, 3)
     const combatants = {

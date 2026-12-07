@@ -68,8 +68,7 @@ export type CombatBadgeType = 'HIT' | 'BLOCKED' | 'WHIFF' | 'CLASH' | 'DISRUPTED
 // Resolution Events for animations and FX
 export type ResolutionEventType = 
   | 'step_move'
-  | 'sumo_push'
-  | 'mutual_bounce'
+  | 'step_bounce' // a failed Step; targetId names the combatant it bounced off (none for a wall)
   | 'strike_hit'
   | 'strike_miss'
   | 'strike_blocked'

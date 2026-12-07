@@ -21,6 +21,87 @@ interface ScheduledAction {
   isDisrupted: boolean;
 }
 
+/** When every Step lands. Steps at their own Speed are #29. */
+const STEP_SPEED = 0.35;
+
+interface StepAttempt {
+  id: string;
+  origin: Position;
+  target: Position;
+  /** Weight (glossary); `pushPower` in code until #34. */
+  weight: number;
+}
+
+function tileKey(pos: Position): string {
+  return `${pos.x},${pos.y}`;
+}
+
+/**
+ * Decides which Steps fail (ADR 0007). Returns each failed Step's actor mapped to the
+ * combatant it bounced off, or to `undefined` for an arena wall. Steps not in the map land.
+ *
+ * - Nobody is pushed off a tile they stand on: a Step into a tile whose occupant stays
+ *   (not stepping, or its own Step failed) bounces, and so does a head-on swap.
+ * - A contest for an empty tile (or one its occupant is leaving): the strictly heaviest
+ *   enters, everyone else bounces. A tie for heaviest bounces everyone.
+ * - A failed Step reclaims its origin, so failures cascade until nothing changes.
+ *   Failures only ever grow, so this terminates.
+ *
+ * @param occupants tile key -> id of the living combatant standing there at the start.
+ */
+function resolveSteps(
+  attempts: readonly StepAttempt[],
+  occupants: ReadonlyMap<string, string>,
+  gridWidth: number,
+  gridHeight: number
+): Map<string, string | undefined> {
+  const bounced = new Map<string, string | undefined>();
+  const attemptOf = new Map(attempts.map((a) => [a.id, a]));
+  const bounce = (id: string, blockerId: string | undefined) => {
+    if (!bounced.has(id)) bounced.set(id, blockerId);
+  };
+
+  for (const a of attempts) {
+    if (!isWithinBounds(a.target, gridWidth, gridHeight)) bounce(a.id, undefined);
+  }
+
+  for (;;) {
+    const bouncedBefore = bounced.size;
+
+    for (const a of attempts) {
+      if (bounced.has(a.id)) continue;
+      const occupantId = occupants.get(tileKey(a.target));
+      if (occupantId === undefined) continue;
+      const occupantStep = attemptOf.get(occupantId);
+      const occupantStays = !occupantStep || bounced.has(occupantId);
+      const headOnSwap = occupantStep !== undefined && isEqual(occupantStep.target, a.origin);
+      if (occupantStays || headOnSwap) bounce(a.id, occupantId);
+    }
+    // Settle contests only once the occupant rules are stable, so a contest never
+    // admits anyone into a tile whose occupant is staying.
+    if (bounced.size > bouncedBefore) continue;
+
+    const claimants = new Map<string, StepAttempt[]>();
+    for (const a of attempts) {
+      if (bounced.has(a.id)) continue;
+      const key = tileKey(a.target);
+      claimants.set(key, [...(claimants.get(key) ?? []), a]);
+    }
+    for (const contenders of claimants.values()) {
+      const [heaviest, runnerUp] = [...contenders].sort((a, b) => b.weight - a.weight);
+      if (!heaviest || !runnerUp) continue;
+      for (const a of contenders) {
+        if (a === heaviest) {
+          if (heaviest.weight === runnerUp.weight) bounce(a.id, runnerUp.id);
+        } else {
+          bounce(a.id, heaviest.id);
+        }
+      }
+    }
+    if (bounced.size === bouncedBefore) return bounced;
+  }
+}
+
 export function resolveTurn(
   turnNumber: number,
   combatants: Record<string, Combatant>,
@@ -103,129 +184,47 @@ export function resolveTurn(
     };
   }
 
-  // 2. Pre-calculate movement destinations (step) at step speed (0.35s)
+  // 2. Resolve Steps. All Steps land together at STEP_SPEED (Staggered Steps landing
+  // later is #29). Failed Steps stay on their origin tile.
+  const attempts: StepAttempt[] = aliveIds
+    .map((id) => scheduledOf(id))
+    .filter((s) => s.actionId === 'step' && s.direction !== 'STAY')
+    .map((s) => ({
+      id: s.actorId,
+      origin: s.originPos,
+      target: s.targetPos,
+      weight: combatantOf(s.actorId).pushPower,
+    }));
+  const occupants = new Map(aliveIds.map((id) => [tileKey(originOf(id)), id]));
+  const bounced = resolveSteps(attempts, occupants, gridWidth, gridHeight);
+
   const intendedPositions: Record<string, Position> = {};
   const intendedOf = (id: string) => requireEntry(intendedPositions, id, 'intended position');
   for (const id of aliveIds) {
-    const scheduled = scheduledOf(id);
-    const combatant = combatantOf(id);
-
-    if (scheduled.actionId === 'step' && scheduled.direction !== 'STAY') {
-      const nextPos = getNeighbor(combatant.position, scheduled.direction);
-
-      if (!isWithinBounds(nextPos, gridWidth, gridHeight)) {
-        intendedPositions[id] = { ...combatant.position };
-        events.push({
-          speedTimestamp: scheduled.effectiveSpeed,
-          type: 'mutual_bounce',
-          actorId: id,
-          fromPosition: originOf(id),
-          toPosition: originOf(id),
-          message: `${combatant.name} stepped into an arena wall and stayed put.`,
-        });
-      } else {
-        intendedPositions[id] = nextPos;
-      }
-    } else {
-      intendedPositions[id] = { ...combatant.position };
-    }
-    scheduled.intendedMovePos = intendedOf(id);
+    intendedPositions[id] = { ...originOf(id) };
   }
-
-  // Detect head-on swaps: Player A moves to B's origin while Player B moves to A's origin
-  for (const [i, idA] of aliveIds.entries()) {
-    for (const idB of aliveIds.slice(i + 1)) {
-      const movesToB = isEqual(intendedOf(idA), originOf(idB));
-      const movesToA = isEqual(intendedOf(idB), originOf(idA));
-
-      if (movesToB && movesToA) {
-        const combatantA = combatantOf(idA);
-        const combatantB = combatantOf(idB);
-
-        if (combatantA.pushPower > combatantB.pushPower) {
-          intendedPositions[idB] = originOf(idB);
-          events.push({
-            speedTimestamp: 0.35,
-            type: 'sumo_push',
-            actorId: idA,
-            targetId: idB,
-            fromPosition: originOf(idA),
-            toPosition: intendedOf(idA),
-            message: `${combatantA.name} overpowered and pushed ${combatantB.name}!`,
-          });
-        } else if (combatantB.pushPower > combatantA.pushPower) {
-          intendedPositions[idA] = originOf(idA);
-          events.push({
-            speedTimestamp: 0.35,
-            type: 'sumo_push',
-            actorId: idB,
-            targetId: idA,
-            fromPosition: originOf(idB),
-            toPosition: intendedOf(idB),
-            message: `${combatantB.name} overpowered and pushed ${combatantA.name}!`,
-          });
-        } else {
-          intendedPositions[idA] = originOf(idA);
-          intendedPositions[idB] = originOf(idB);
-          events.push({
-            speedTimestamp: 0.35,
-            type: 'mutual_bounce',
-            actorId: idA,
-            targetId: idB,
-            message: `${combatantA.name} and ${combatantB.name} collided head-on with equal force and bounced back!`,
-          });
-        }
-      }
+  for (const attempt of attempts) {
+    if (!bounced.has(attempt.id)) {
+      intendedPositions[attempt.id] = { ...attempt.target };
+      continue;
     }
+    const name = combatantOf(attempt.id).name;
+    const blockerId = bounced.get(attempt.id);
+    events.push({
+      speedTimestamp: STEP_SPEED,
+      type: 'step_bounce',
+      actorId: attempt.id,
+      targetId: blockerId,
+      fromPosition: attempt.origin,
+      toPosition: attempt.origin,
+      message:
+        blockerId === undefined
+          ? `${name} stepped into an arena wall and stayed put.`
+          : `${name} bounced off ${combatantOf(blockerId).name} and stayed put.`,
+    });
   }
-
-  // Detect contested tiles: multiple combatants stepping into the exact same tile
-  const tileClaimants: Record<string, string[]> = {};
   for (const id of aliveIds) {
-    const key = `${intendedOf(id).x},${intendedOf(id).y}`;
-    (tileClaimants[key] ??= []).push(id);
-  }
-
-  for (const [key, claimants] of Object.entries(tileClaimants)) {
-    claimants.sort((a, b) => combatantOf(b).pushPower - combatantOf(a).pushPower);
-    const [topId, runnerUpId] = claimants;
-    // A tile is only contested when at least two combatants claim it.
-    if (topId !== undefined && runnerUpId !== undefined) {
-      const topPower = combatantOf(topId).pushPower;
-      const secondPower = combatantOf(runnerUpId).pushPower;
-
-      if (topPower > secondPower) {
-        const winnerId = topId;
-        const winner = combatantOf(winnerId);
-
-        for (const loserId of claimants.slice(1)) {
-          const loser = combatantOf(loserId);
-          intendedPositions[loserId] = originOf(loserId);
-
-          events.push({
-            speedTimestamp: 0.35,
-            type: 'sumo_push',
-            actorId: winnerId,
-            targetId: loserId,
-            fromPosition: originOf(loserId),
-            toPosition: originOf(loserId),
-            message: `${winner.name} (Power ${topPower}) pushed ${loser.name} (Power ${loser.pushPower}) out of tile (${key})!`,
-          });
-        }
-      } else {
-        for (const loserId of claimants) {
-          intendedPositions[loserId] = originOf(loserId);
-        }
-
-        events.push({
-          speedTimestamp: 0.35,
-          type: 'mutual_bounce',
-          actorId: topId,
-          targetId: runnerUpId,
-          message: `Contest for tile (${key}) resulted in a tie! Contenders bounced back.`,
-        });
-      }
-    }
+    scheduledOf(id).intendedMovePos = intendedOf(id);
   }
 
   // 3. Process combat actions along the timeline
@@ -309,8 +308,7 @@ export function resolveTurn(
     // Determine target location at this time:
     // If attack executes before step speed (0.35s), opponents are still at origin positions.
     // If attack executes at or after step speed (0.35s), opponents have moved to intendedPositions.
-    const stepMoveSpeed = 0.35;
-    const targetIsPostMove = item.effectiveSpeed >= stepMoveSpeed;
+    const targetIsPostMove = item.effectiveSpeed >= STEP_SPEED;
 
     const hitTarget = Object.values(updatedCombatants).find((c) => {
       if (!c.isAlive || c.id === item.actorId) return false;
@@ -421,7 +419,7 @@ export function resolveTurn(
 
     if (!isEqual(prevPos, finalPos)) {
       events.push({
-        speedTimestamp: 0.35,
+        speedTimestamp: STEP_SPEED,
         type: 'step_move',
         actorId: id,
         fromPosition: prevPos,
