@@ -39,7 +39,7 @@ _Avoid_: Manual ready-up, submit button, explicit confirm
 ### Combatants & Archetypes
 
 **Warrior**:
-The baseline melee combatant equipped with standard movement, average Push Power, and a direct physical strike.
+The baseline melee combatant equipped with standard movement, average Weight, and a direct physical strike.
 _Avoid_: Knight, fighter, soldier
 
 ### Mechanics & Combat
@@ -49,16 +49,16 @@ The single order chosen by a player during a Planning Phase (e.g., Step, Strike,
 _Avoid_: Command, move, ability
 
 **Speed**:
-The numeric point in time (in seconds) within a Resolution Phase at which an Action triggers, modified dynamically by Advantage and Stagger.
+The numeric point in time (in seconds) within a Resolution Phase at which an Action triggers, delayed by Stagger.
 _Avoid_: Initiative, speed tier, priority rank
 
 **Facing**:
 The cardinal direction (North, South, East, West) a combatant is currently oriented toward, governing the target tile for attacks, movement, and directional defense.
 _Avoid_: Orientation, angle, heading
 
-**Push Power**:
-The relative force a combatant exerts when two entities contend for the same tile; the higher value pushes the opponent, while equal values cause a mutual bounce.
-_Avoid_: Weight, knockback, momentum
+**Weight**:
+How heavy a combatant is, which settles who enters an empty tile that several combatants step into at the same moment: the heaviest enters and the rest bounce back, and equal Weight bounces everyone. Weight never moves a combatant off a tile it already stands on.
+_Avoid_: Push Power, knockback, momentum
 
 **Directional Guard**:
 A defensive Reflex that only neutralizes incoming attacks arriving from the combatant's Facing direction, leaving flanks and rear exposed.
@@ -69,31 +69,31 @@ An input that clears a staged Action or Direction back to neutral/idle before th
 _Avoid_: Undo, reset, clear
 
 **Reflex**:
-A defensive Action (e.g., Block, Dodge, Parry) that intercepts incoming attacks and grants Advantage on success, or incurs Stagger on a Whiff.
+A defensive Action (e.g., Block) that intercepts an incoming strike if it is up in time. Stagger never delays a Reflex.
 _Avoid_: Reaction, counter, defense skill
 
-**Advantage**:
-A transient speed reduction bonus (making the next Action faster) and visual glowing aura earned by successfully predicting and neutralizing an opponent's move.
-_Avoid_: Buff, momentum bonus, speed boost
-
 **Stagger**:
-A transient speed delay penalty (making the next Action slower) suffered when an Action whiffs or is disrupted.
-_Avoid_: Debuff, slow, stun
+A delay on a combatant's next Action, set by how its previous Action turned out (e.g., a Whiff, a Disruption, a Guard Break, or a strike that was Blocked). It lasts one Combat Cycle and does not stack.
+_Avoid_: Debuff, slow, stun, Advantage
 
 **Whiff**:
-An Action that completes without hitting a valid target or intercepting an incoming attack, applying Stagger to the actor.
+An Action that completes without hitting a valid target or intercepting an incoming strike.
 _Avoid_: Miss, failure, dry swing
 
 **Disruption**:
-The cancellation of a slower pending attack when the attacker receives damage from a faster attack before execution completes.
+The cancellation of a pending strike or Reflex when its actor is hit by a faster strike before it triggers. Steps are never Disrupted.
 _Avoid_: Interrupt, stagger-cancel, flinch
+
+**Guard Break**:
+A strike that lands through a raised Block (e.g., Heavy Strike), dealing its damage and Staggering the blocker.
+_Avoid_: Shield break, unblockable
 
 **Clash**:
 The mutual negation and recoil that occurs when two attacks of identical speed and range contest the same space.
 _Avoid_: Tie, parry clash, block
 
 **Combat Badge**:
-An overhead floating indicator displaying the immediate outcome of an interaction (HIT, BLOCKED, WHIFF, CLASH, DISRUPTED).
+An overhead floating indicator displaying the immediate outcome of an interaction (HIT, BLOCKED, WHIFF, CLASH, DISRUPTED, GUARD BREAK).
 _Avoid_: Damage floater, combat text, pop-up
 
 **Draft**:
@@ -111,5 +111,5 @@ The continuous procedural medieval tavern/festival background music driving aren
 _Avoid_: BGM, song, music track
 
 **Audio Cue**:
-A transient procedural sound effect providing acoustic feedback for combat badge outcomes (Hit, Blocked, Whiff, Clash, Disrupted), movement steps, and countdown transitions.
+A transient procedural sound effect providing acoustic feedback for combat badge outcomes (Hit, Blocked, Whiff, Clash, Disrupted, Guard Break), movement steps, and countdown transitions.
 _Avoid_: Sound effect, SFX, noise, ping
