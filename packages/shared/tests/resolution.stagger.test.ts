@@ -40,6 +40,10 @@ function act(combatantId: string, actionId: string, direction: Direction): Queue
   return { combatantId, actionId, direction };
 }
 
+function hold(combatantId: string): QueuedAction {
+  return { combatantId, actionId: 'hold' };
+}
+
 function resolve(combatants: Combatant[], actions: QueuedAction[]): RoundResolutionResult {
   return resolveTurn(
     1,
@@ -75,7 +79,7 @@ const outcomeCases: OutcomeCase[] = [
       outcome: 'hit',
       event: 'strike_hit',
       combatants: () => [a(), b()],
-      actions: [act('a', strike.id, 'E'), act('b', 'step', 'STAY')],
+      actions: [act('a', strike.id, 'E'), hold('b')],
     },
     {
       name: `${strike.name} blocked`,
@@ -91,7 +95,7 @@ const outcomeCases: OutcomeCase[] = [
       outcome: 'whiff',
       event: 'strike_miss',
       combatants: () => [a(), bFarAway()],
-      actions: [act('a', strike.id, 'E'), act('b', 'step', 'STAY')],
+      actions: [act('a', strike.id, 'E'), hold('b')],
     },
     {
       name: `${strike.name} clash`,
@@ -134,7 +138,7 @@ const outcomeCases: OutcomeCase[] = [
     outcome: 'whiff',
     event: 'block_whiff',
     combatants: () => [a(), b()],
-    actions: [act('a', 'step', 'STAY'), act('b', 'block', 'W')],
+    actions: [hold('a'), act('b', 'block', 'W')],
     actor: 'b',
   },
   // Block `disrupted` can't happen until Reflexes share the strike timeline (#31).
@@ -144,7 +148,7 @@ const outcomeCases: OutcomeCase[] = [
     outcome: 'moved',
     event: 'step_move',
     combatants: () => [a(), b()],
-    actions: [act('a', 'step', 'N'), act('b', 'step', 'STAY')],
+    actions: [act('a', 'step', 'N'), hold('b')],
   },
   {
     name: 'Step bounced',
@@ -152,7 +156,7 @@ const outcomeCases: OutcomeCase[] = [
     outcome: 'bounced',
     event: 'step_bounce',
     combatants: () => [a(), b()],
-    actions: [act('a', 'step', 'E'), act('b', 'step', 'STAY')],
+    actions: [act('a', 'step', 'E'), hold('b')],
   },
 ];
 
@@ -172,7 +176,7 @@ describe('Stagger from Action outcomes (ADR 0007)', () => {
   it('replaces an earlier Stagger with the new one instead of adding to it', () => {
     const result = resolve(
       [a(HEAVY_STRIKE_ACTION.staggerByOutcome.whiff), bFarAway()],
-      [act('a', 'strike_fast', 'E'), act('b', 'step', 'STAY')]
+      [act('a', 'strike_fast', 'E'), hold('b')]
     );
 
     expect(result.updatedCombatants.a?.stagger).toBe(FAST_STRIKE_ACTION.staggerByOutcome.whiff);
@@ -184,7 +188,7 @@ describe('Stagger from Action outcomes (ADR 0007)', () => {
       [a(), b(), warrior('c', { x: 1, y: 1 }, 'E'), warrior('d', { x: 2, y: 1 }, 'W')],
       [
         act('a', 'strike_fast', 'E'),
-        act('b', 'step', 'STAY'),
+        hold('b'),
         act('c', 'strike_fast', 'E'),
         act('d', 'block', 'W'),
       ]
@@ -198,8 +202,8 @@ describe('Stagger from Action outcomes (ADR 0007)', () => {
       first.updatedCombatants,
       {
         a: act('a', 'strike_fast', 'E'),
-        b: act('b', 'step', 'STAY'),
-        c: act('c', 'step', 'STAY'),
+        b: hold('b'),
+        c: hold('c'),
         d: act('d', 'block', 'W'),
       },
       7,

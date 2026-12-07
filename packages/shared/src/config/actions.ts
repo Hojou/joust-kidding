@@ -57,7 +57,27 @@ export const BLOCK_ACTION: ActionDefinition = {
   staggerByOutcome: { intercepted: 0, whiff: 0.2, disrupted: 0.2 },
 };
 
+/**
+ * Standing still for a Combat Cycle. Legal for every living combatant without being in
+ * its class's Action list, and what a missing or rejected Lock-In becomes. It has no
+ * direction, so Facing doesn't change, and no outcome, so it leaves no Stagger.
+ */
+export const HOLD_ACTION: ActionDefinition = {
+  id: 'hold',
+  name: 'Hold',
+  description: 'Stand still and keep your Facing.',
+  windUpTime: 0,
+  executeTime: 0,
+  baseSpeed: 0,
+  range: 0,
+  targetType: 'self',
+  damage: 0,
+  staggerApplies: false,
+  staggerByOutcome: {},
+};
+
 export const ACTIONS: Record<string, ActionDefinition> = {
+  [HOLD_ACTION.id]: HOLD_ACTION,
   [STEP_ACTION.id]: STEP_ACTION,
   [FAST_STRIKE_ACTION.id]: FAST_STRIKE_ACTION,
   [HEAVY_STRIKE_ACTION.id]: HEAVY_STRIKE_ACTION,

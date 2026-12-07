@@ -3,11 +3,21 @@ import { requireElement } from './dom.js';
 
 export interface HudCallbacks {
   onActionSelect: (actionId: string) => void;
-  onDirectionSelect: (dir: Direction) => void;
+  /** `undefined` is the centre button: no direction chosen (Hold, or the current Facing). */
+  onDirectionSelect: (dir: Direction | undefined) => void;
   onCancel: () => void;
   onAddBot: (isDummy?: boolean) => void;
   onRestart: () => void;
 }
+
+/** Each D-pad button's element id and the direction it picks; the centre one picks none. */
+const DIRECTION_BUTTONS: ReadonlyArray<readonly [string, Direction | undefined]> = [
+  ['d-N', 'N'],
+  ['d-S', 'S'],
+  ['d-E', 'E'],
+  ['d-W', 'W'],
+  ['d-STAY', undefined],
+];
 
 export class HudManager {
   private turnDisplay: HTMLElement;
@@ -36,7 +46,7 @@ export class HudManager {
   private rosterList: HTMLElement;
 
   public selectedAction = 'step';
-  public selectedDirection: Direction = 'STAY';
+  public selectedDirection: Direction | undefined = undefined;
 
   constructor(callbacks: HudCallbacks) {
     this.turnDisplay = requireElement('turn-display');
@@ -89,9 +99,8 @@ export class HudManager {
     });
 
     // Direction buttons
-    const dirs: Direction[] = ['N', 'S', 'E', 'W', 'STAY'];
-    for (const d of dirs) {
-      const btn = document.getElementById(`d-${d}`);
+    for (const [buttonId, d] of DIRECTION_BUTTONS) {
+      const btn = document.getElementById(buttonId);
       if (btn) {
         btn.addEventListener('click', () => {
           this.setDirection(d);
@@ -155,10 +164,10 @@ export class HudManager {
   }
 
   public resetSelection() {
-    this.selectedDirection = 'STAY';
+    this.selectedDirection = undefined;
     this.selectedAction = 'step';
     this.setAction('step');
-    this.setDirection('STAY');
+    this.setDirection(undefined);
   }
 
   public updateCombatants(combatants: Record<string, Combatant>, myPlayerId: string | null) {
@@ -274,11 +283,10 @@ export class HudManager {
     this.slotBlock.classList.toggle('selected', actionId === 'block');
   }
 
-  public setDirection(dir: Direction) {
+  public setDirection(dir: Direction | undefined) {
     this.selectedDirection = dir;
-    const dirs: Direction[] = ['N', 'S', 'E', 'W', 'STAY'];
-    for (const d of dirs) {
-      const btn = document.getElementById(`d-${d}`);
+    for (const [buttonId, d] of DIRECTION_BUTTONS) {
+      const btn = document.getElementById(buttonId);
       if (btn) {
         btn.classList.toggle('active', d === dir);
       }

@@ -1,10 +1,15 @@
 import {
+  ActionChoice,
   Combatant,
   GameState,
+  HOLD,
+  normalizeAction,
+  NormalizedAction,
   PhaseType,
   QueuedAction,
   resolveTurn,
   ServerMessage,
+  toQueuedAction,
   WARRIOR_CLASS,
 } from '@game/shared';
 import { WebSocket } from 'ws';
@@ -116,21 +121,7 @@ export class GameRoom {
     };
 
     if (this.phase === 'planning') {
-      if (isDummy) {
-        this.queuedActions[botId] = {
-          combatantId: botId,
-          actionId: 'step',
-          direction: 'STAY',
-        };
-      } else {
-        this.queuedActions[botId] = decideBotAction(
-          this.combatants[botId],
-          this.combatants,
-          this.gridWidth,
-          this.gridHeight
-        );
-      }
-      this.lockedInPlayers.add(botId);
+      this.lockInBot(this.combatants[botId]);
     }
 
     this.syncState();
@@ -165,11 +156,51 @@ export class GameRoom {
 
   public handleLockIn(playerId: string, action: QueuedAction) {
     if (this.phase !== 'planning' || this.isResolving) return;
-    this.queuedActions[playerId] = action;
-    this.lockedInPlayers.add(playerId);
+    this.lockIn(playerId, action);
 
     this.syncState();
     // Fixed 3.0s countdown: do not fast-forward early, letting the steady rhythm play out
+  }
+
+  /**
+   * Records a combatant's Lock-In if it is legal. A rejected one is logged and leaves the
+   * combatant's previous Lock-In for this Combat Cycle, or Hold if there was none.
+   */
+  private lockIn(combatantId: string, action: QueuedAction) {
+    const combatant = this.combatants[combatantId];
+    if (!combatant) return;
+
+    const result = this.checkLockIn(combatant, action);
+    if (!result.accepted) {
+      console.warn(
+        `[Room ${this.roomCode}] Rejected Lock-In from ${combatantId} (${action.actionId}): ${result.reason}`
+      );
+      return;
+    }
+    this.queuedActions[combatantId] = toQueuedAction(combatantId, result.action);
+    this.lockedInPlayers.add(combatantId);
+  }
+
+  /** On the wire every Action except Hold names its direction; the server never fills one in. */
+  private checkLockIn(
+    combatant: Combatant,
+    action: QueuedAction
+  ): NormalizedAction | { accepted: false; reason: 'missing_direction' } {
+    const choice: ActionChoice = action;
+    if (choice.actionId !== HOLD.actionId && choice.direction === undefined) {
+      return { accepted: false, reason: 'missing_direction' };
+    }
+    return normalizeAction(combatant, choice, { width: this.gridWidth, height: this.gridHeight });
+  }
+
+  /** A Training Dummy always Holds; a Sparring Bot decides, through the same checks as a player. */
+  private lockInBot(bot: Combatant) {
+    this.lockIn(
+      bot.id,
+      bot.isDummy
+        ? { combatantId: bot.id, actionId: 'hold' }
+        : decideBotAction(bot, this.combatants)
+    );
   }
 
   public startRound() {
@@ -219,21 +250,7 @@ export class GameRoom {
     // Pre-decide bot actions
     for (const combatant of Object.values(this.combatants)) {
       if (combatant.isBot && combatant.isAlive) {
-        if (combatant.isDummy) {
-          this.queuedActions[combatant.id] = {
-            combatantId: combatant.id,
-            actionId: 'step',
-            direction: 'STAY',
-          };
-        } else {
-          this.queuedActions[combatant.id] = decideBotAction(
-            combatant,
-            this.combatants,
-            this.gridWidth,
-            this.gridHeight
-          );
-        }
-        this.lockedInPlayers.add(combatant.id);
+        this.lockInBot(combatant);
       }
     }
 
@@ -271,18 +288,7 @@ export class GameRoom {
       turnNumber: this.turnNumber,
     });
 
-    // Fill missing actions with STAY
-    for (const c of Object.values(this.combatants)) {
-      if (c.isAlive && !this.queuedActions[c.id]) {
-        this.queuedActions[c.id] = {
-          combatantId: c.id,
-          actionId: 'step',
-          direction: 'STAY',
-        };
-      }
-    }
-
-    // Execute deterministic resolution pipeline
+    // Execute deterministic resolution pipeline; anyone without a Lock-In Holds
     const result = resolveTurn(
       this.turnNumber,
       this.combatants,

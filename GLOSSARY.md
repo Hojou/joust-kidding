@@ -33,7 +33,7 @@ The automated 2.0-second window (spanning beats 7 through 10 of the Combat Cycle
 _Avoid_: Tick, execution phase, animation window
 
 **Lock-In**:
-The confirmation of a player's Action choice during the Planning Phase, indicated visually while the fixed countdown completes.
+A player's current Action choice for the Combat Cycle, sent during the Planning Phase and replaceable until the countdown completes. Only a legal Action locks in; an illegal one leaves the previous Lock-In, and a player with none Holds.
 _Avoid_: Manual ready-up, submit button, explicit confirm
 
 ### Combatants & Archetypes
@@ -45,7 +45,7 @@ _Avoid_: Knight, fighter, soldier
 ### Mechanics & Combat
 
 **Action**:
-The single order chosen by a player during a Planning Phase (e.g., Step, Strike, Reflex, Harvest, Cast).
+The single order a combatant carries out in a Combat Cycle (e.g., Hold, Step, Strike, Reflex, Harvest, Cast), with a direction for every Action except Hold. It must be legal: the combatant is alive and the Action is in its class's list (Hold always is).
 _Avoid_: Command, move, ability
 
 **Speed**:
@@ -53,11 +53,15 @@ The numeric point in time (in seconds) within a Resolution Phase at which an Act
 _Avoid_: Initiative, speed tier, priority rank
 
 **Facing**:
-The cardinal direction (North, South, East, West) a combatant is currently oriented toward, governing the target tile for attacks, movement, and directional defense.
+The cardinal direction (North, South, East, West) a combatant is oriented toward. It is always one of the four, changes only to the direction of the combatant's Action from the start of the Resolution Phase, and fills in the direction of an Action chosen without one.
 _Avoid_: Orientation, angle, heading
 
+**Hold**:
+The Action of standing still for a Combat Cycle, keeping the current tile and Facing. Every living combatant may Hold, and a missing or illegal Lock-In becomes Hold.
+_Avoid_: Stay, idle, wait, pass
+
 **Step**:
-The Action that moves a combatant one tile in a cardinal direction. Stagger can delay a Step, but a Step is never Disrupted.
+The Action that moves a combatant one tile in a cardinal direction. A Step into a tile that can never be entered (off the Map) is illegal. Stagger can delay a Step, but a Step is never Disrupted.
 _Avoid_: Move, walk, dash
 
 **Weight**:
@@ -65,7 +69,7 @@ How heavy a combatant is, which settles who enters an empty tile that several co
 _Avoid_: Push Power, knockback, momentum
 
 **Bounce**:
-A Step that fails, leaving the combatant on the tile it stepped from. A Step bounces off a wall, off a combatant who stays on its tile, off the other side of a head-on swap, or off a rival at least as heavy in a contest for an empty tile.
+A Step that fails, leaving the combatant on the tile it stepped from. A Step bounces off a combatant who stays on its tile, off the other side of a head-on swap, or off a rival at least as heavy in a contest for an empty tile.
 _Avoid_: Push, sumo push, collision, failed move
 
 **Directional Guard**:
@@ -73,7 +77,7 @@ A defensive Reflex that only neutralizes incoming attacks arriving from the comb
 _Avoid_: Shield angle, parry direction, frontal block
 
 **Cancel**:
-An input that clears a staged Action or Direction back to neutral/idle before the Planning Phase timer elapses.
+An input that clears the staged Action and direction back to Hold before the Planning Phase timer elapses.
 _Avoid_: Undo, reset, clear
 
 **Reflex**:

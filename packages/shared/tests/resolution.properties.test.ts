@@ -3,11 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { ACTIONS } from '../src/config/actions.js';
 import { manhattanDistance } from '../src/engine/grid.js';
 import { resolveTurn } from '../src/engine/resolution.js';
+import { normalizeAction } from '../src/engine/actionChoice.js';
 import {
+  ActionChoice,
   ActionDefinition,
   Combatant,
   Direction,
-  QueuedAction,
   RoundResolutionResult,
 } from '../src/types.js';
 
@@ -17,26 +18,25 @@ import {
 
 interface Cycle {
   combatants: Record<string, Combatant>;
-  actions: Record<string, QueuedAction>;
+  actions: Record<string, ActionChoice>;
   gridWidth: number;
   gridHeight: number;
 }
-
-const DIRECTIONS: Direction[] = ['N', 'S', 'E', 'W', 'STAY'];
 
 /** Every Stagger amount any outcome in `ACTIONS` can give, plus 0 for none. */
 const STAGGER_AMOUNTS = [
   ...new Set([0, ...Object.values(ACTIONS).flatMap((a) => Object.values(a.staggerByOutcome))]),
 ];
-const FACINGS: Direction[] = ['N', 'S', 'E', 'W'];
+const DIRECTIONS: Direction[] = ['N', 'S', 'E', 'W'];
 
 const combatantTraitsArb = fc.record({
-  facing: fc.constantFrom(...FACINGS),
+  facing: fc.constantFrom(...DIRECTIONS),
   pushPower: fc.integer({ min: 1, max: 5 }),
   health: fc.integer({ min: 1, max: 100 }),
   stagger: fc.constantFrom(...STAGGER_AMOUNTS),
   actionId: fc.constantFrom(...Object.keys(ACTIONS)),
-  direction: fc.constantFrom(...DIRECTIONS),
+  // No direction means "use my Facing", as the client sends it.
+  direction: fc.option(fc.constantFrom(...DIRECTIONS), { nil: undefined }),
 });
 
 /** 2–6 living combatants on distinct tiles of a small Map, each with a random Action. */
@@ -54,7 +54,7 @@ const cycleArb: fc.Arbitrary<Cycle> = fc
       .chain((tiles) =>
         fc.tuple(...tiles.map(() => combatantTraitsArb)).map((traits): Cycle => {
           const combatants: Record<string, Combatant> = {};
-          const actions: Record<string, QueuedAction> = {};
+          const actions: Record<string, ActionChoice> = {};
           traits.forEach((t, i) => {
             const tile = tiles[i] ?? 0;
             const id = `p${i}`;
@@ -70,7 +70,7 @@ const cycleArb: fc.Arbitrary<Cycle> = fc
               isAlive: true,
               stagger: t.stagger,
             };
-            actions[id] = { combatantId: id, actionId: t.actionId, direction: t.direction };
+            actions[id] = { actionId: t.actionId, direction: t.direction };
           });
           return { combatants, actions, gridWidth, gridHeight };
         })
@@ -81,8 +81,14 @@ function run(cycle: Cycle): RoundResolutionResult {
   return resolveTurn(1, cycle.combatants, cycle.actions, cycle.gridWidth, cycle.gridHeight);
 }
 
+/** The Action a combatant really takes: its choice, or Hold if the choice is illegal. */
 function actionOf(cycle: Cycle, id: string): ActionDefinition {
-  const action = ACTIONS[cycle.actions[id]?.actionId ?? ''];
+  const combatant = cycle.combatants[id];
+  const choice = cycle.actions[id];
+  if (!combatant || !choice) throw new Error(`no combatant or choice for ${id}`);
+  const map = { width: cycle.gridWidth, height: cycle.gridHeight };
+  const normalized = normalizeAction(combatant, choice, map);
+  const action = ACTIONS[normalized.accepted ? normalized.action.actionId : 'hold'];
   if (!action) throw new Error(`no Action for ${id}`);
   return action;
 }
@@ -94,6 +100,19 @@ describe('resolveTurn properties', () => {
         const living = Object.values(run(cycle).updatedCombatants).filter((c) => c.isAlive);
         const tiles = living.map((c) => `${c.position.x},${c.position.y}`);
         expect(new Set(tiles).size).toBe(tiles.length);
+      })
+    );
+  });
+
+  it('never moves a combatant off the Map (#30)', () => {
+    fc.assert(
+      fc.property(cycleArb, (cycle) => {
+        for (const c of Object.values(run(cycle).updatedCombatants)) {
+          expect(c.position.x).toBeGreaterThanOrEqual(0);
+          expect(c.position.x).toBeLessThan(cycle.gridWidth);
+          expect(c.position.y).toBeGreaterThanOrEqual(0);
+          expect(c.position.y).toBeLessThan(cycle.gridHeight);
+        }
       })
     );
   });
@@ -116,10 +135,9 @@ describe('resolveTurn properties', () => {
     fc.assert(
       fc.property(cycleArb, (cycle) => {
         for (const e of run(cycle).events.filter((ev) => ev.type === 'block_guard')) {
-          const actionId = cycle.actions[e.actorId]?.actionId ?? '';
-          const def = ACTIONS[actionId];
-          expect(def?.staggerApplies).toBe(false);
-          expect(e.speedTimestamp).toBe(def?.baseSpeed);
+          const def = actionOf(cycle, e.actorId);
+          expect(def.staggerApplies).toBe(false);
+          expect(e.speedTimestamp).toBe(def.baseSpeed);
         }
       })
     );
