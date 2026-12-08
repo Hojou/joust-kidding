@@ -24,6 +24,7 @@ Several agents work this tracker at once, each in its own worktree. Claim an iss
 
 - **Startable**: open, labelled `ready-for-agent`, no assignee, no `agent:in-progress` label, no open blockers (see **Count open blockers**), and no open PR that closes it: `gh pr list --state open --json number,closingIssuesReferences --jq '[.[] | select(any(.closingIssuesReferences[]; .number == <n>)) | .number]'` returns `[]`.
 - **Claim**: `gh issue edit <n> --add-assignee @me --add-label agent:in-progress`, then `gh issue comment <n> --body "Claimed in branch <branch>"`. Every agent is `@me`, so the comment is what tells claims apart.
+- **Finish** (after merging the PR that closes it): `gh issue edit <n> --remove-label agent:in-progress`. Keep the assignee as the record of who did it.
 - **Release** (abandoning the work): `gh issue edit <n> --remove-assignee @me --remove-label agent:in-progress`.
 
 ## Pull requests as a triage surface
