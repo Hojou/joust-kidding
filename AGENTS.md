@@ -23,6 +23,10 @@ Each worktree starts without `node_modules` and may branch from a stale base. Be
 1. `git fetch origin`, then `git merge-base --is-ancestor origin/main HEAD`. If it fails, merge `origin/main` first.
 2. If `node_modules` is missing, run `npm ci`. Run TypeScript through `npm run typecheck`; `npx tsc` without dependencies installs an unrelated npm package named `tsc`.
 
+## Session logs
+
+Past Claude Code and Antigravity sessions (e.g. for `/retro`): see `docs/agents/session-logs.md`.
+
 ## Validating changes
 
 Your change is done when `npm run check` passes at the repo root (typecheck of every package including `shared/tests`, then type-aware oxlint, then tests). CI (`.github/workflows/check.yml`) runs `npm run check` and `npm run build` on every pull request.
