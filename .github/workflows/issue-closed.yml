@@ -1,0 +1,24 @@
+name: Issue closed
+
+# Clears the claim label (docs/agents/issue-tracker.md, "Picking and claiming work")
+# however the issue closes: an agent's merge, a merge on GitHub, or a manual close.
+on:
+  issues:
+    types: [closed]
+
+permissions:
+  issues: write
+
+jobs:
+  clear-in-progress:
+    if: contains(github.event.issue.labels.*.name, 'agent:in-progress')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Remove agent:in-progress
+        # REST rather than `gh issue edit`, which also queries projects and can fail under GITHUB_TOKEN.
+        run: gh api --method DELETE "repos/$REPO/issues/$NUMBER/labels/agent%3Ain-progress"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
