@@ -1,7 +1,11 @@
 import {
+  ActionChoice,
   Combatant,
   Direction,
   GameState,
+  HOLD,
+  normalizeAction,
+  NormalizedAction,
   PhaseType,
   QueuedAction,
   resolveTurn,
@@ -9,6 +13,7 @@ import {
   TIMING_PRESETS,
   TimingConfig,
   TimingPreset,
+  toQueuedAction,
   WARRIOR_CLASS,
 } from '@game/shared';
 import { decideBotAction } from './bot.js';
@@ -158,6 +163,7 @@ export class GameRoom {
       maxHealth: WARRIOR_CLASS.maxHealth,
       pushPower: WARRIOR_CLASS.basePushPower,
       isAlive: true,
+      stagger: 0,
       isBot: false,
     };
     this.combatants[playerId] = combatant;
@@ -220,21 +226,14 @@ export class GameRoom {
       maxHealth: WARRIOR_CLASS.maxHealth,
       pushPower: WARRIOR_CLASS.basePushPower,
       isAlive: true,
+      stagger: 0,
       isBot: true,
       isDummy,
     };
     this.combatants[botId] = botCombatant;
 
     if (this.phase === 'planning') {
-      this.queuedActions[botId] = isDummy
-        ? { combatantId: botId, actionId: 'step', direction: 'STAY' }
-        : decideBotAction(
-            botCombatant,
-            this.combatants,
-            this.gridWidth,
-            this.gridHeight
-          );
-      this.lockedInPlayers.add(botId);
+      this.lockInBot(botCombatant);
     }
 
     this.syncState();
@@ -291,11 +290,7 @@ export class GameRoom {
       return; // Late packet past this player's fair deadline
     }
 
-    this.queuedActions[playerId] = {
-      ...action,
-      combatantId: playerId,
-    };
-    this.lockedInPlayers.add(playerId);
+    if (!this.lockIn(playerId, action)) return;
     this.humanCommitted.add(playerId);
 
     this.maybeScheduleEarlyResolution(now);
@@ -343,6 +338,49 @@ export class GameRoom {
     }
   }
 
+  /**
+   * Records a combatant's Lock-In if it is legal. A rejected one is logged and leaves the
+   * combatant's previous Lock-In for this Combat Cycle, or Hold if there was none.
+   * Returns whether it was accepted.
+   */
+  private lockIn(combatantId: string, action: QueuedAction): boolean {
+    const combatant = this.combatants[combatantId];
+    if (!combatant) return false;
+
+    const result = this.checkLockIn(combatant, action);
+    if (!result.accepted) {
+      console.warn(
+        `[Room ${this.roomCode}] Rejected Lock-In from ${combatantId} (${action.actionId}): ${result.reason}`
+      );
+      return false;
+    }
+    this.queuedActions[combatantId] = toQueuedAction(combatantId, result.action);
+    this.lockedInPlayers.add(combatantId);
+    return true;
+  }
+
+  /** On the wire every Action except Hold names its direction; the server never fills one in. */
+  private checkLockIn(
+    combatant: Combatant,
+    action: QueuedAction
+  ): NormalizedAction | { accepted: false; reason: 'missing_direction' } {
+    const choice: ActionChoice = action;
+    if (choice.actionId !== HOLD.actionId && choice.direction === undefined) {
+      return { accepted: false, reason: 'missing_direction' };
+    }
+    return normalizeAction(combatant, choice, { width: this.gridWidth, height: this.gridHeight });
+  }
+
+  /** A Training Dummy always Holds; a Sparring Bot decides, through the same checks as a player. */
+  private lockInBot(bot: Combatant) {
+    this.lockIn(
+      bot.id,
+      bot.isDummy
+        ? { combatantId: bot.id, actionId: 'hold' }
+        : decideBotAction(bot, this.combatants)
+    );
+  }
+
   public startRound() {
     this.clearAllTimers();
     this.isResolving = false;
@@ -362,10 +400,7 @@ export class GameRoom {
     for (const [i, c] of nonDummies.entries()) {
       c.health = c.maxHealth;
       c.isAlive = true;
-      c.hasAdvantage = false;
-      c.isStaggered = false;
-      c.advantageBonus = undefined;
-      c.staggerPenalty = undefined;
+      c.stagger = 0;
 
       const slot = STARTING_SPAWNS[i];
       const preferred = slot ? [slot, ...STARTING_SPAWNS] : STARTING_SPAWNS;
@@ -378,10 +413,7 @@ export class GameRoom {
     for (const c of dummies) {
       c.health = c.maxHealth;
       c.isAlive = true;
-      c.hasAdvantage = false;
-      c.isStaggered = false;
-      c.advantageBonus = undefined;
-      c.staggerPenalty = undefined;
+      c.stagger = 0;
 
       const preferred: Array<{ pos: { x: number; y: number }; facing: Direction }> = [
         { pos: { x: 2, y: 3 }, facing: 'W' },
@@ -409,15 +441,7 @@ export class GameRoom {
     // Pre-decide bot actions (bots never block human early resolution)
     for (const combatant of Object.values(this.combatants)) {
       if (combatant.isBot && combatant.isAlive) {
-        this.queuedActions[combatant.id] = combatant.isDummy
-          ? { combatantId: combatant.id, actionId: 'step', direction: 'STAY' }
-          : decideBotAction(
-              combatant,
-              this.combatants,
-              this.gridWidth,
-              this.gridHeight
-            );
-        this.lockedInPlayers.add(combatant.id);
+        this.lockInBot(combatant);
       }
     }
 
@@ -446,18 +470,7 @@ export class GameRoom {
 
     this.phase = 'resolution';
 
-    // Fill missing actions with STAY
-    for (const c of Object.values(this.combatants)) {
-      if (c.isAlive && !this.queuedActions[c.id]) {
-        this.queuedActions[c.id] = {
-          combatantId: c.id,
-          actionId: 'step',
-          direction: 'STAY',
-        };
-      }
-    }
-
-    // Execute deterministic resolution pipeline
+    // Execute deterministic resolution pipeline; anyone without a Lock-In Holds
     const result = resolveTurn(
       this.turnNumber,
       this.combatants,

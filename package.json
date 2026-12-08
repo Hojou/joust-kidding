@@ -8,7 +8,8 @@
   "scripts": {
     "dev:server": "npm --workspace=@game/server run dev",
     "dev:client": "npm --workspace=@game/client run dev",
-    "dev": "node scripts/dev.mjs",
+    "predev": "node scripts/check-deps.mjs",
+    "dev": "concurrently --kill-others --names server,client --prefix-colors blue,green \"npm:dev:server\" \"npm:dev:client\"",
     "test": "npm run test --workspaces --if-present",
     "build": "npm --workspace=@game/shared run build && npm --workspace=@game/server run build && npm --workspace=@game/client run build",
     "typecheck": "npm run typecheck --workspaces --if-present",
@@ -16,6 +17,7 @@
     "lint": "oxlint --type-aware --deny-warnings"
   },
   "devDependencies": {
+    "concurrently": "^10.1.0",
     "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
     "typescript": "^7.0.2"

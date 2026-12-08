@@ -3,7 +3,30 @@ export interface Position {
   y: number;
 }
 
-export type Direction = 'N' | 'S' | 'E' | 'W' | 'STAY';
+/** A cardinal direction. Standing still is the Hold Action, not a direction. */
+export type Direction = 'N' | 'S' | 'E' | 'W';
+
+/**
+ * How an Action turned out for its own actor (ADR 0007). Strikes: hit, blocked, whiff,
+ * disrupted, clash. Block: intercepted, broken (by a Guard Break), whiff, disrupted.
+ * Step: moved, bounced.
+ */
+export type ActionOutcome =
+  | 'hit'
+  | 'blocked'
+  | 'whiff'
+  | 'disrupted'
+  | 'clash'
+  | 'intercepted'
+  | 'broken'
+  | 'moved'
+  | 'bounced';
+
+/** Width and height of the Map, in tiles. */
+export interface MapSize {
+  width: number;
+  height: number;
+}
 
 export type TimingPreset = 'normal' | 'blitz';
 
@@ -28,8 +51,15 @@ export interface ActionDefinition {
   targetType: 'self' | 'adjacent_orthogonal' | 'adjacent_all' | 'direction';
   damage: number;
   isReflex?: boolean;
-  bonusOnSuccess?: number; // Speed reduction bonus for next turn (Advantage)
-  penaltyOnFail?: number; // Speed delay penalty for next turn (Stagger)
+  /**
+   * A strike that lands through a frontal Block (Guard Break) for full damage, breaking
+   * it. An explicit flag, never inferred from Speed (ADR 0007).
+   */
+  breaksGuard?: boolean;
+  /** Whether Stagger delays this Action. Off for Reflexes (ADR 0007). */
+  staggerApplies: boolean;
+  /** Stagger (seconds) each outcome gives this Action's own actor on its next Action. A missing entry means 0. */
+  staggerByOutcome: Partial<Record<ActionOutcome, number>>;
   pushPowerModifier?: number;
 }
 
@@ -54,18 +84,26 @@ export interface Combatant {
   isAlive: boolean;
   isBot?: boolean;
   isDummy?: boolean;
-  hasAdvantage?: boolean; // Glowing aura + speed bonus
-  isStaggered?: boolean;  // Speed delay penalty
-  advantageBonus?: number; // Numeric speed reduction bonus (seconds)
-  staggerPenalty?: number; // Numeric speed delay penalty (seconds)
+  /** Stagger (seconds) on this combatant's next Action, 0 for none. Lasts one Combat Cycle. */
+  stagger: number;
 }
 
-export interface QueuedAction {
-  combatantId: string;
+/**
+ * A player's choice of Action before it is checked: an action id plus an optional
+ * direction. A missing direction is filled in from the combatant's Facing.
+ */
+export interface ActionChoice {
   actionId: string;
   direction?: Direction;
-  targetPosition?: Position;
 }
+
+/**
+ * A Lock-In as sent over the wire. Every Action except Hold names its direction, so the
+ * server never fills one in.
+ */
+export type QueuedAction =
+  | { combatantId: string; actionId: 'hold' }
+  | { combatantId: string; actionId: string; direction: Direction };
 
 export type PhaseType = 'waiting' | 'planning' | 'resolution' | 'round_over';
 
@@ -77,16 +115,16 @@ export interface GameConfig {
 }
 
 // Combat outcome badge types
-export type CombatBadgeType = 'HIT' | 'BLOCKED' | 'WHIFF' | 'CLASH' | 'DISRUPTED';
+export type CombatBadgeType = 'HIT' | 'BLOCKED' | 'WHIFF' | 'CLASH' | 'DISRUPTED' | 'GUARD BREAK';
 
 // Resolution Events for animations and FX
 export type ResolutionEventType = 
   | 'step_move'
-  | 'sumo_push'
-  | 'mutual_bounce'
+  | 'step_bounce' // a failed Step; targetId names the combatant it bounced off
   | 'strike_hit'
   | 'strike_miss'
   | 'strike_blocked'
+  | 'strike_guard_break' // a hit through a frontal Block; targetId names the blocker
   | 'strike_clash'
   | 'strike_disrupted'
   | 'block_guard'

@@ -3,12 +3,22 @@ import { requireElement } from './dom.js';
 
 export interface HudCallbacks {
   onActionSelect: (actionId: string) => void;
-  onDirectionSelect: (dir: Direction) => void;
+  /** `undefined` is the centre button: no direction chosen (Hold, or the current Facing). */
+  onDirectionSelect: (dir: Direction | undefined) => void;
   onCancel: () => void;
   onAddBot: (isDummy?: boolean) => void;
   onRestart: () => void;
   onTogglePace: () => void;
 }
+
+/** Each D-pad button's element id and the direction it picks; the centre one picks none. */
+const DIRECTION_BUTTONS: ReadonlyArray<readonly [string, Direction | undefined]> = [
+  ['d-N', 'N'],
+  ['d-S', 'S'],
+  ['d-E', 'E'],
+  ['d-W', 'W'],
+  ['d-STAY', undefined],
+];
 
 export class HudManager {
   private turnDisplay: HTMLElement;
@@ -39,7 +49,7 @@ export class HudManager {
   private rosterList: HTMLElement;
 
   public selectedAction = 'step';
-  public selectedDirection: Direction = 'STAY';
+  public selectedDirection: Direction | undefined = undefined;
 
   constructor(callbacks: HudCallbacks) {
     this.turnDisplay = requireElement('turn-display');
@@ -94,13 +104,14 @@ export class HudManager {
     });
 
     // Direction buttons
-    const dirs: Direction[] = ['N', 'S', 'E', 'W', 'STAY'];
-    for (const d of dirs) {
-      const btn = requireElement(`d-${d}`);
-      btn.addEventListener('click', () => {
-        this.setDirection(d);
-        callbacks.onDirectionSelect(d);
-      });
+    for (const [buttonId, d] of DIRECTION_BUTTONS) {
+      const btn = document.getElementById(buttonId);
+      if (btn) {
+        btn.addEventListener('click', () => {
+          this.setDirection(d);
+          callbacks.onDirectionSelect(d);
+        });
+      }
     }
 
     // Top buttons
@@ -151,10 +162,10 @@ export class HudManager {
   }
 
   public resetSelection() {
-    this.selectedDirection = 'STAY';
+    this.selectedDirection = undefined;
     this.selectedAction = 'step';
     this.setAction('step');
-    this.setDirection('STAY');
+    this.setDirection(undefined);
   }
 
   public updatePing(rttMs: number) {
@@ -184,15 +195,8 @@ export class HudManager {
     const me = myPlayerId ? combatants[myPlayerId] : undefined;
 
     if (me) {
-      const advBonus = (me.advantageBonus ?? 0.10).toFixed(2);
-      const stagPenalty = (me.staggerPenalty ?? 0.20).toFixed(2);
-      const advantageText = me.hasAdvantage
-        ? ` ✨ ADVANTAGE (-${advBonus}s)`
-        : me.isStaggered
-        ? ` ⚠️ STAGGERED (+${stagPenalty}s)`
-        : '';
-
-      this.hudPlayerName.textContent = `${me.name} (You)${advantageText}`;
+      const staggerText = me.stagger > 0 ? ` ⚠️ STAGGERED (+${me.stagger.toFixed(2)}s)` : '';
+      this.hudPlayerName.textContent = `${me.name} (You)${staggerText}`;
       const hp = Math.max(0, me.health);
       this.hudHpCurr.textContent = `${hp}`;
       this.hudHpMax.textContent = `${me.maxHealth}`;
@@ -256,8 +260,8 @@ export class HudManager {
 
       const nameEl = document.createElement('span');
       nameEl.className = isSelf ? 'roster-item-name is-self' : 'roster-item-name';
-      const auraTag = c.hasAdvantage ? ' ✨' : c.isStaggered ? ' ⚠️' : '';
-      nameEl.textContent = `${isSelf ? '★ You' : c.name}${auraTag}${!c.isAlive ? ' (Dead)' : ''}`;
+      const staggerTag = c.stagger > 0 ? ' ⚠️' : '';
+      nameEl.textContent = `${isSelf ? '★ You' : c.name}${staggerTag}${!c.isAlive ? ' (Dead)' : ''}`;
 
       const hpEl = document.createElement('span');
       hpEl.className = 'roster-item-hp';
@@ -298,12 +302,13 @@ export class HudManager {
     this.slotBlock.classList.toggle('selected', actionId === 'block');
   }
 
-  public setDirection(dir: Direction) {
+  public setDirection(dir: Direction | undefined) {
     this.selectedDirection = dir;
-    const dirs: Direction[] = ['N', 'S', 'E', 'W', 'STAY'];
-    for (const d of dirs) {
-      const btn = requireElement(`d-${d}`);
-      btn.classList.toggle('active', d === dir);
+    for (const [buttonId, d] of DIRECTION_BUTTONS) {
+      const btn = document.getElementById(buttonId);
+      if (btn) {
+        btn.classList.toggle('active', d === dir);
+      }
     }
   }
 

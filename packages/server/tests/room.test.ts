@@ -148,9 +148,8 @@ describe('GameRoom Adaptive Early Resolution & RTT-Fair Deadlines', () => {
     const resMsg = sockIN.messages.find((m) => m.type === 'resolution_results');
     expect(resMsg?.type).toBe('resolution_results');
     if (resMsg?.type === 'resolution_results') {
-      // DK's late packet was rejected so DK defaulted to step STAY; IN's packet was accepted
-      expect(resMsg.results.scheduledActions?.[dk]?.actionId).toBe('step');
-      expect(resMsg.results.scheduledActions?.[dk]?.direction).toBe('STAY');
+      // DK's late packet was rejected so DK Holds; IN's packet was accepted
+      expect(resMsg.results.scheduledActions?.[dk]?.actionId).toBe('hold');
       expect(resMsg.results.scheduledActions?.[india]?.actionId).toBe('strike_fast');
     }
   });

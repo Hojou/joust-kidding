@@ -1,4 +1,4 @@
-# 7. Adaptive Early Resolution and RTT-Fair Per-Player Deadlines
+# 8. Adaptive Early Resolution and RTT-Fair Per-Player Deadlines
 
 > **Status**: Accepted (revises timing constraints in [ADR 0004](./0004-continuous-speed-timeline-and-momentum-modifiers.md) and [ADR 0006](./0006-procedural-web-audio-and-120-bpm-combat-cycle.md))
 

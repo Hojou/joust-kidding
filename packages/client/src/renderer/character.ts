@@ -7,7 +7,6 @@ const DIR_YAW: Record<Direction, number> = {
   S: 0,
   E: Math.PI / 2,
   W: -Math.PI / 2,
-  STAY: 0,
 };
 
 export class CharacterMesh {
@@ -18,7 +17,6 @@ export class CharacterMesh {
 
   private healthBarFill!: THREE.Mesh;
   private isSelf: boolean;
-  private auraMesh!: THREE.Mesh;
   private staggerRingMesh!: THREE.Mesh;
   private shieldMesh!: THREE.Mesh;
   private rightArm!: THREE.Mesh;
@@ -58,9 +56,9 @@ export class CharacterMesh {
 
     this.buildLowPolyModel(isSelf);
     this.buildHealthBar();
-    this.buildAura();
     this.buildActionNotification();
     this.buildPlanningTelegraph();
+    this.buildStaggerRing();
 
     this.group.add(this.modelGroup);
     this.group.add(this.overheadGroup);
@@ -242,22 +240,8 @@ export class CharacterMesh {
     this.drawLabel(this.combatant.health, this.combatant.maxHealth);
   }
 
-  private buildAura() {
-    // Glowing radiant aura ring around character base for Advantage
-    const auraGeo = new THREE.RingGeometry(0.38, 0.58, 32);
-    const auraMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.85,
-    });
-    this.auraMesh = new THREE.Mesh(auraGeo, auraMat);
-    this.auraMesh.rotation.x = -Math.PI / 2;
-    this.auraMesh.position.y = 0.04;
-    this.auraMesh.visible = false;
-    this.group.add(this.auraMesh);
-
-    // Jagged orange-red ring around character base for Stagger
+  private buildStaggerRing() {
+    // Jagged orange-red ring around character base while Staggered
     const staggerGeo = new THREE.RingGeometry(0.41, 0.56, 6);
     const staggerMat = new THREE.MeshBasicMaterial({
       color: 0xf97316,
@@ -315,9 +299,7 @@ export class CharacterMesh {
   }
 
   public setPlanningIntent(actionId: string, dir: Direction, windUpTime = 0.15) {
-    if (dir !== 'STAY') {
-      this.updateFacing(dir);
-    }
+    this.updateFacing(dir);
 
     if (actionId === 'strike_fast') {
       this.modelGroup.position.y = -0.04;
@@ -345,7 +327,8 @@ export class CharacterMesh {
       this.rightArm.rotation.x = -0.3;
       this.swordGroup.rotation.x = 0.4;
       this.swordGroup.position.set(0.24, 0.35, 0.05);
-    } else if (actionId === 'step' && dir !== 'STAY') {
+    } else if (actionId === 'step') {
+      // Sprinter anticipation lean forward
       this.modelGroup.position.y = -0.02;
       this.modelGroup.rotation.x = 0.22;
       this.rightArm.rotation.x = 0.2;
@@ -387,8 +370,8 @@ export class CharacterMesh {
         borderColor = '#06b6d4';
         textColor = '#cffafe';
       } else if (actionId === 'step') {
-        actionName = dir === 'STAY' ? 'HOLD POSITION' : 'STEP MOVE';
-        icon = dir === 'STAY' ? '⏸️' : '🚶';
+        actionName = 'STEP MOVE';
+        icon = '🚶';
         bgColor = 'rgba(30, 58, 138, 0.96)';
         borderColor = '#3b82f6';
         textColor = '#eff6ff';
@@ -412,7 +395,7 @@ export class CharacterMesh {
       ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
       ctx.shadowBlur = 5;
 
-      const dirStr = dir === 'STAY' ? 'STAY' : `[${dir}]`;
+      const dirStr = `[${dir}]`;
       ctx.font = '900 24px system-ui, sans-serif';
       ctx.fillStyle = '#ffffff';
       ctx.fillText(`${icon} ${actionName} → ${dirStr}`, w / 2, h / 2 - 12);
@@ -461,7 +444,7 @@ export class CharacterMesh {
 
   public showCombatNotification(
     text: string,
-    type: 'action' | 'hit' | 'blocked' | 'whiff' | 'clash' | 'disrupted' = 'action',
+    type: 'action' | 'hit' | 'blocked' | 'whiff' | 'clash' | 'disrupted' | 'guard_break' = 'action',
     durationMs = 1500
   ) {
     const w = this.notifyCanvas.width;
@@ -502,6 +485,11 @@ export class CharacterMesh {
         bgColor = 'rgba(217, 119, 6, 0.96)';
         borderColor = '#f59e0b';
         textColor = '#fef3c7';
+        break;
+      case 'guard_break':
+        bgColor = 'rgba(194, 65, 12, 0.96)';
+        borderColor = '#fb923c';
+        textColor = '#ffedd5';
         break;
     }
 
@@ -595,10 +583,8 @@ export class CharacterMesh {
   }
 
   public updateFacing(dir: Direction) {
-    if (dir !== 'STAY') {
-      this.modelGroup.rotation.y = DIR_YAW[dir];
-      this.combatant.facing = dir;
-    }
+    this.modelGroup.rotation.y = DIR_YAW[dir];
+    this.combatant.facing = dir;
   }
 
   // Reset when revived or restarted
@@ -639,17 +625,7 @@ export class CharacterMesh {
       this.overheadGroup.quaternion.copy(camera.quaternion);
       this.overheadGroup.visible = true;
 
-      if (this.combatant.hasAdvantage) {
-        this.auraMesh.visible = true;
-        const now = nowMs * 0.005;
-        const pulse = 0.65 + Math.sin(now) * 0.3;
-        (this.auraMesh.material as THREE.MeshBasicMaterial).opacity = pulse;
-        this.auraMesh.scale.setScalar(0.95 + Math.sin(now) * 0.1);
-      } else {
-        this.auraMesh.visible = false;
-      }
-
-      if (this.combatant.isStaggered) {
+      if (this.combatant.stagger > 0) {
         this.staggerRingMesh.visible = true;
         const now = nowMs * 0.008;
         (this.staggerRingMesh.material as THREE.MeshBasicMaterial).opacity =
@@ -659,6 +635,7 @@ export class CharacterMesh {
         this.staggerRingMesh.visible = false;
       }
 
+      // Planning telegraph billboard subtle breathing pulse
       if (this.telegraphMesh.visible) {
         const pulse = 1.0 + Math.sin(nowMs * 0.006) * 0.03;
         this.telegraphMesh.scale.set(pulse, pulse, 1);
@@ -673,7 +650,6 @@ export class CharacterMesh {
       }
     } else {
       this.overheadGroup.visible = false;
-      this.auraMesh.visible = false;
       this.staggerRingMesh.visible = false;
       this.telegraphMesh.visible = false;
     }
@@ -982,7 +958,7 @@ export class CharacterMesh {
     });
   }
 
-  // Recoil wobble on hit / Sumo bounce / disruption
+  // Recoil wobble when a Step bounces
   public animateBounce(): Promise<void> {
     const token = ++this.animToken;
     return new Promise((resolve) => {
@@ -1017,7 +993,6 @@ export class CharacterMesh {
     this.modelGroup.rotation.z = 0;
     this.modelGroup.position.y = 0.1;
     this.overheadGroup.visible = false;
-    this.auraMesh.visible = false;
     this.staggerRingMesh.visible = false;
     this.telegraphMesh.visible = false;
   }

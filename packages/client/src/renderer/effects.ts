@@ -9,7 +9,7 @@ export class EffectsManager {
     this.scene = scene;
   }
 
-  // Floating 3D overhead combat badge (HIT, BLOCKED, WHIFF, CLASH, DISRUPTED)
+  // Floating 3D overhead combat badge (HIT, BLOCKED, WHIFF, CLASH, DISRUPTED, GUARD BREAK)
   public spawnCombatBadge(x: number, y: number, badge: CombatBadgeType) {
     const canvas = document.createElement('canvas');
     canvas.width = 256;
@@ -20,6 +20,7 @@ export class EffectsManager {
     let borderColor = '#94a3b8';
     let textColor = '#ffffff';
     let badgeText: string = badge;
+    let fontSize = 30;
 
     switch (badge) {
       case 'HIT':
@@ -52,6 +53,13 @@ export class EffectsManager {
         textColor = '#fef3c7';
         badgeText = '⚠️ DISRUPTED';
         break;
+      case 'GUARD BREAK':
+        bgColor = 'rgba(194, 65, 12, 0.95)';
+        borderColor = '#fb923c';
+        textColor = '#ffedd5';
+        badgeText = '🔨 GUARD BREAK';
+        fontSize = 24;
+        break;
     }
 
     // Pill background
@@ -65,7 +73,7 @@ export class EffectsManager {
     ctx.stroke();
 
     // Text
-    ctx.font = 'bold 30px system-ui, sans-serif';
+    ctx.font = `bold ${fontSize}px system-ui, sans-serif`;
     ctx.fillStyle = textColor;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
