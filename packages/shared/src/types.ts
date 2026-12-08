@@ -28,6 +28,18 @@ export interface MapSize {
   height: number;
 }
 
+export type TimingPreset = 'normal' | 'blitz';
+
+export interface TimingConfig {
+  preset: TimingPreset;
+  minPlanningMs: number;
+  maxPlanningMs: number;
+  earlySettleMs: number;
+  resolutionMs: number;
+  jitterMarginMs: number;
+  maxLagGraceMs: number;
+}
+
 export interface ActionDefinition {
   id: string;
   name: string;
@@ -119,15 +131,26 @@ export type ResolutionEventType =
   | 'block_whiff'
   | 'combatant_defeat';
 
+export interface ScheduledActionSummary {
+  actorId: string;
+  actionId: string;
+  direction: Direction;
+  effectiveSpeed: number;
+  windUpTime: number;
+}
+
 export interface ResolutionEvent {
   speedTimestamp?: number;
   type: ResolutionEventType;
+  actionId?: string;
+  direction?: Direction;
   badge?: CombatBadgeType;
   actorId: string;
   targetId?: string;
   fromPosition?: Position;
   toPosition?: Position;
   damage?: number;
+  targetHealthAfter?: number;
   message: string;
 }
 
@@ -135,6 +158,7 @@ export interface RoundResolutionResult {
   turnNumber: number;
   events: ResolutionEvent[];
   updatedCombatants: Record<string, Combatant>;
+  scheduledActions?: Record<string, ScheduledActionSummary>;
   winnerId?: string;
 }
 
@@ -148,6 +172,7 @@ export interface GameState {
   combatants: Record<string, Combatant>;
   lockedInPlayers: string[];
   recentEvents: ResolutionEvent[];
+  timingConfig?: TimingConfig;
   winnerId?: string;
 }
 
@@ -155,14 +180,25 @@ export interface GameState {
 export type ClientMessage = 
   | { type: 'join'; playerName: string; classId?: string }
   | { type: 'lock_in'; action: QueuedAction }
+  | { type: 'cancel_action' }
+  | { type: 'ping'; clientTime: number }
+  | { type: 'set_timing_preset'; preset: TimingPreset }
   | { type: 'add_bot'; isDummy?: boolean }
   | { type: 'start_round' };
 
 // Server -> Client network messages
 export type ServerMessage = 
   | { type: 'state_sync'; state: GameState }
-  | { type: 'phase_change'; phase: PhaseType; durationSeconds: number; turnNumber: number }
+  | {
+      type: 'phase_change';
+      phase: PhaseType;
+      durationSeconds: number;
+      turnNumber: number;
+      minDurationSeconds?: number;
+      serverTime?: number;
+    }
   | { type: 'resolution_results'; results: RoundResolutionResult }
+  | { type: 'pong'; clientTime: number; serverTime: number; rttMs?: number }
   | { type: 'player_joined'; playerId: string; name: string }
   | { type: 'player_left'; playerId: string }
   | { type: 'welcome'; playerId: string };

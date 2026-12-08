@@ -1,5 +1,7 @@
 # 6. Procedural Web Audio Engine and 120 BPM Combat Cycle
 
+> **Timing Note**: Adaptive early resolution and RTT-fair Planning Phase deadlines were introduced in [ADR 0008](./0008-adaptive-early-resolution-and-rtt-fair-deadlines.md); when audio is implemented, early resolution can optionally quantize to the next 500ms beat boundary.
+
 We decided to lock the game's recurring loop into a 5.0-second Combat Cycle (strictly 3.0s Planning Phase + 2.0s Resolution Phase) synchronized to an upbeat 120 BPM procedural Web Audio soundtrack. Rather than shipping heavy audio files (.mp3/.ogg) or complex binary tracker files (.mod/.xm), both the medieval tavern Soundtrack and combat Audio Cues are generated in pure TypeScript using native browser Web Audio synthesis (Karplus-Strong plucked lute, flute oscillator, filtered percussion, and noise bursts).
 
 ## Consequences

@@ -7,6 +7,12 @@ export class GameScene {
   public renderer: THREE.WebGLRenderer;
   private container: HTMLElement;
 
+  private baseCameraPos = new THREE.Vector3(12, 14, 12);
+  private lookTarget = new THREE.Vector3(3, 0, 3);
+  private shakeIntensity = 0;
+  private shakeEndTime = 0;
+  private shakeDuration = 1;
+
   constructor(containerId: string) {
     this.container = requireElement(containerId);
 
@@ -28,8 +34,8 @@ export class GameScene {
     );
 
     // Position camera for true isometric angle (45 deg yaw, ~35.264 deg pitch)
-    this.camera.position.set(12, 14, 12);
-    this.camera.lookAt(3, 0, 3); // center of 7x7 board
+    this.camera.position.copy(this.baseCameraPos);
+    this.camera.lookAt(this.lookTarget); // center of 7x7 board
 
     // 3. Renderer with antialiasing and shadow support
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
@@ -84,7 +90,30 @@ export class GameScene {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   }
 
+  public triggerShake(intensity = 0.16, durationMs = 140) {
+    const now = performance.now();
+    if (now >= this.shakeEndTime || intensity >= this.shakeIntensity) {
+      this.shakeIntensity = intensity;
+    }
+    this.shakeDuration = Math.max(1, durationMs);
+    this.shakeEndTime = Math.max(this.shakeEndTime, now + durationMs);
+  }
+
   public render() {
+    const now = performance.now();
+    if (now < this.shakeEndTime && this.shakeIntensity > 0) {
+      const remainingRatio = (this.shakeEndTime - now) / this.shakeDuration;
+      const mag = this.shakeIntensity * Math.max(0, Math.min(1, remainingRatio));
+      this.camera.position.set(
+        this.baseCameraPos.x + (Math.random() - 0.5) * 2 * mag,
+        this.baseCameraPos.y + (Math.random() - 0.5) * 2 * mag,
+        this.baseCameraPos.z + (Math.random() - 0.5) * 2 * mag
+      );
+      this.camera.lookAt(this.lookTarget);
+    } else if (!this.camera.position.equals(this.baseCameraPos)) {
+      this.camera.position.copy(this.baseCameraPos);
+      this.camera.lookAt(this.lookTarget);
+    }
     this.renderer.render(this.scene, this.camera);
   }
 }

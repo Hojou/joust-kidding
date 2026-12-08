@@ -6,5 +6,6 @@
     "outDir": "./dist",
     "rootDir": "./src",
     "customConditions": []
-  }
+  },
+  "include": ["src/**/*"]
 }

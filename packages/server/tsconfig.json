@@ -9,5 +9,5 @@
     // TS 6+ no longer auto-includes every @types package; Node globals must be opted into.
     "types": ["node"]
   },
-  "include": ["src/**/*"]
+  "include": ["src/**/*", "tests/**/*"]
 }

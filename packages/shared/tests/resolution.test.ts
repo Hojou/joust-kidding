@@ -318,4 +318,34 @@ describe('Resolution Pipeline', () => {
     const timestamps = result.events.map((e) => e.speedTimestamp ?? 0);
     expect(timestamps).toEqual([...timestamps].sort((a, b) => a - b));
   });
+  it('tells the client what each combatant played, so it can animate them all at once', () => {
+    const actions: Record<string, QueuedAction> = {
+      p1: { combatantId: 'p1', actionId: 'strike_fast', direction: 'E' },
+      p2: { combatantId: 'p2', actionId: 'strike_heavy', direction: 'W' },
+    };
+    const result = resolveTurn(
+      1,
+      {
+        p1: { ...warriorA, position: { x: 3, y: 3 }, facing: 'E' },
+        p2: { ...warriorB, position: { x: 4, y: 3 }, facing: 'W' },
+      },
+      actions,
+      7,
+      7
+    );
+
+    expect(result.scheduledActions?.p1).toMatchObject({
+      actorId: 'p1',
+      actionId: 'strike_fast',
+      direction: 'E',
+      effectiveSpeed: 0.2,
+      windUpTime: 0.15,
+    });
+    expect(result.scheduledActions?.p2?.actionId).toBe('strike_heavy');
+
+    const hit = result.events.find((e) => e.type === 'strike_hit');
+    expect(hit).toMatchObject({ actionId: 'strike_fast', direction: 'E', targetHealthAfter: 85 });
+    const disrupted = result.events.find((e) => e.type === 'strike_disrupted');
+    expect(disrupted).toMatchObject({ actorId: 'p2', actionId: 'strike_heavy', direction: 'W' });
+  });
 });

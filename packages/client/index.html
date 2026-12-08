@@ -563,6 +563,7 @@
           <div class="logo-pill">
             <span>⚔️</span>
             <span>Joust Kidding</span>
+            <span id="hud-ping" style="color: #94a3b8; font-weight: 600; font-size: 11px;"></span>
           </div>
 
           <!-- Main Player Health & Tactical Status HUD -->
@@ -589,10 +590,10 @@
 
             <div class="vitality-status-row">
               <div class="tactical-status-badge" id="hud-tactical-status">
-                🟢 HEALTHY • 4 HITS TO DEFEAT
+                🟢 READY • 100 HP
               </div>
               <div class="hits-remaining" id="hud-hits-remaining">
-                4 Strikes Left
+                Heavy: 35 / Fast: 15
               </div>
             </div>
           </div>
@@ -608,6 +609,7 @@
         <!-- Top Right: Actions & Combatant Health Roster -->
         <div class="top-right-panel">
           <div class="top-actions interactive">
+            <button class="btn" id="btn-pace" title="Switch round pace between Normal (2.5s max) and Blitz (1.2s max)">⚡ Pace: Normal (2.5s)</button>
             <button class="btn" id="btn-add-dummy" title="Spawn an immobile dummy right next to you to test attacks and telegraphs">+ Add Training Dummy (Passive)</button>
             <button class="btn" id="btn-add-bot" title="Spawn an aggressive AI bot that fights back">+ Add Sparring Bot (Active)</button>
             <button class="btn btn-primary" id="btn-restart">Restart Match</button>

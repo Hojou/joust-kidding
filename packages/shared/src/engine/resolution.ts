@@ -8,6 +8,7 @@ import {
   Position,
   ResolutionEvent,
   RoundResolutionResult,
+  ScheduledActionSummary,
 } from '../types.js';
 import { holdAction, normalizeAction } from './actionChoice.js';
 import { isEqual } from './grid.js';
@@ -169,6 +170,20 @@ export function resolveTurn(
       originPos: { ...combatant.position },
       intendedMovePos: { ...combatant.position },
       isDisrupted: false,
+    };
+  }
+
+  // What the client needs to animate every Action at once: each wind-up starts so its
+  // impact lands at the Action's Speed.
+  const scheduledActions: Record<string, ScheduledActionSummary> = {};
+  for (const id of aliveIds) {
+    const s = scheduledOf(id);
+    scheduledActions[id] = {
+      actorId: id,
+      actionId: s.actionId,
+      direction: s.direction,
+      effectiveSpeed: s.effectiveSpeed,
+      windUpTime: Math.min(s.def.windUpTime, s.effectiveSpeed),
     };
   }
 
@@ -364,6 +379,7 @@ export function resolveTurn(
         targetId: hitTarget.id,
         toPosition: item.targetPos,
         damage: actionDef.damage,
+        targetHealthAfter: hitTarget.health,
         message: breaksGuard
           ? `🔨 GUARD BREAK! ${combatant.name} smashed through ${hitTarget.name}'s Block for ${actionDef.damage} damage! (${hitTarget.health} HP left)`
           : `💥 HIT! ${combatant.name} struck ${hitTarget.name} for ${actionDef.damage} damage! (${hitTarget.health} HP left)`,
@@ -449,6 +465,14 @@ export function resolveTurn(
     winnerId = soleSurvivor.id;
   }
 
+  // Tag each event with the Action its actor played, so the client can pick its animation.
+  for (const event of events) {
+    const scheduled = scheduledMap[event.actorId];
+    if (event.type === 'combatant_defeat' || !scheduled) continue;
+    event.actionId = scheduled.actionId;
+    event.direction = scheduled.direction;
+  }
+
   // Sort events chronologically by speed timestamp so resolution plays in exact timeline order
   events.sort((a, b) => (a.speedTimestamp ?? 0) - (b.speedTimestamp ?? 0));
 
@@ -456,6 +480,7 @@ export function resolveTurn(
     turnNumber,
     events,
     updatedCombatants,
+    scheduledActions,
     winnerId,
   };
 }

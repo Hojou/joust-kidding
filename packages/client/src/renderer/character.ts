@@ -17,11 +17,15 @@ export class CharacterMesh {
 
   private healthBarFill!: THREE.Mesh;
   private isSelf: boolean;
+  private staggerRingMesh!: THREE.Mesh;
   private shieldMesh!: THREE.Mesh;
   private rightArm!: THREE.Mesh;
   private leftArm!: THREE.Mesh;
   private swordGroup!: THREE.Group;
   private bladeMesh!: THREE.Mesh;
+  private flashMaterials: THREE.MeshStandardMaterial[] = [];
+  private hitFlashUntil = 0;
+  private animToken = 0;
 
   // Overhead canvas label badge
   private labelCanvas!: HTMLCanvasElement;
@@ -54,19 +58,19 @@ export class CharacterMesh {
     this.buildHealthBar();
     this.buildActionNotification();
     this.buildPlanningTelegraph();
+    this.buildStaggerRing();
 
     this.group.add(this.modelGroup);
     this.group.add(this.overheadGroup);
 
     this.group.position.set(combatant.position.x, 0, combatant.position.y);
-    this.modelGroup.rotation.y = DIR_YAW[combatant.facing] || 0;
+    this.modelGroup.rotation.y = DIR_YAW[combatant.facing];
 
     scene.add(this.group);
   }
 
   private buildLowPolyModel(isSelf: boolean) {
-    // Colors
-    const armorColor = isSelf ? 0x2563eb : 0xd97706; // Blue for player, Orange/Gold for opponent/bot
+    const armorColor = isSelf ? 0x2563eb : 0xd97706;
     const metalColor = 0x94a3b8;
     const trimColor = 0xf59e0b;
 
@@ -88,6 +92,7 @@ export class CharacterMesh {
       metalness: 0.5,
       flatShading: true,
     });
+    this.flashMaterials = [armorMat, metalMat, trimMat];
 
     // 1. Torso / Breastplate
     const torsoGeo = new THREE.BoxGeometry(0.36, 0.45, 0.28);
@@ -185,7 +190,7 @@ export class CharacterMesh {
     this.labelMesh.position.set(0, 0.16, 0.01);
     this.overheadGroup.add(this.labelMesh);
 
-    // 2. Outer Bezel / Border (Dark charcoal backing)
+    // 2. Outer Bezel / Border
     const bezelGeo = new THREE.PlaneGeometry(0.92, 0.15);
     const bezelMat = new THREE.MeshBasicMaterial({
       color: 0x090d16,
@@ -196,7 +201,7 @@ export class CharacterMesh {
     bezel.position.set(0, 0, 0);
     this.overheadGroup.add(bezel);
 
-    // 3. Track (Dark slate empty bar)
+    // 3. Track
     const trackGeo = new THREE.PlaneGeometry(0.88, 0.11);
     const trackMat = new THREE.MeshBasicMaterial({
       color: 0x1e293b,
@@ -218,7 +223,7 @@ export class CharacterMesh {
     this.healthBarFill.position.set(0, 0, 0.004);
     this.overheadGroup.add(this.healthBarFill);
 
-    // 5. Strike Notches (4 hit segments -> 3 divider lines at 25%, 50%, 75%)
+    // 5. Strike Notches
     const notchGeo = new THREE.PlaneGeometry(0.016, 0.11);
     const notchMat = new THREE.MeshBasicMaterial({
       color: 0x090d16,
@@ -233,6 +238,22 @@ export class CharacterMesh {
     }
 
     this.drawLabel(this.combatant.health, this.combatant.maxHealth);
+  }
+
+  private buildStaggerRing() {
+    // Jagged orange-red ring around character base while Staggered
+    const staggerGeo = new THREE.RingGeometry(0.41, 0.56, 6);
+    const staggerMat = new THREE.MeshBasicMaterial({
+      color: 0xf97316,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85,
+    });
+    this.staggerRingMesh = new THREE.Mesh(staggerGeo, staggerMat);
+    this.staggerRingMesh.rotation.x = -Math.PI / 2;
+    this.staggerRingMesh.position.y = 0.045;
+    this.staggerRingMesh.visible = false;
+    this.group.add(this.staggerRingMesh);
   }
 
   private buildActionNotification() {
@@ -280,9 +301,7 @@ export class CharacterMesh {
   public setPlanningIntent(actionId: string, dir: Direction, windUpTime = 0.15) {
     this.updateFacing(dir);
 
-    // Apply Real-time Wind-Up Telegraph Stance on 3D character model
     if (actionId === 'strike_fast') {
-      // Coiled ready-to-jab stance: drawn back tight, sword leveled forward horizontally
       this.modelGroup.position.y = -0.04;
       this.modelGroup.rotation.x = 0.16;
       this.rightArm.rotation.x = -0.7;
@@ -292,7 +311,6 @@ export class CharacterMesh {
       this.shieldMesh.position.set(-0.28, 0.40, 0.04);
       this.shieldMesh.rotation.y = 0;
     } else if (actionId === 'strike_heavy') {
-      // Powerful overhead wind-up stance: sword held high with arched back
       this.modelGroup.position.y = 0.02;
       this.modelGroup.rotation.x = -0.20;
       this.rightArm.rotation.x = -1.6;
@@ -302,7 +320,6 @@ export class CharacterMesh {
       this.shieldMesh.position.set(-0.28, 0.38, 0.04);
       this.shieldMesh.rotation.y = 0;
     } else if (actionId === 'block') {
-      // Braced turtle guard: shield locked directly in front of torso
       this.modelGroup.position.y = -0.04;
       this.modelGroup.rotation.x = 0.08;
       this.shieldMesh.position.set(-0.16, 0.44, 0.28);
@@ -322,7 +339,6 @@ export class CharacterMesh {
       this.resetIdlePose();
     }
 
-    // Overhead Telegraph Billboard (directly over character so player never has to look down at buttons)
     if (this.isSelf) {
       const ctx = this.telegraphCtx;
       const w = this.telegraphCanvas.width;
@@ -363,12 +379,9 @@ export class CharacterMesh {
 
       ctx.save();
       ctx.beginPath();
-      const radius = 14;
       const padX = 8;
       const padY = 6;
-      const pillW = w - padX * 2;
-      const pillH = h - padY * 2;
-      roundRectPath(ctx, padX, padY, pillW, pillH, radius);
+      roundRectPath(ctx, padX, padY, w - padX * 2, h - padY * 2, 14);
       ctx.fillStyle = bgColor;
       ctx.strokeStyle = borderColor;
       ctx.lineWidth = 4;
@@ -398,8 +411,21 @@ export class CharacterMesh {
   }
 
   public clearPlanningIntent() {
+    this.cancelAnimations();
     this.resetIdlePose();
     this.telegraphMesh.visible = false;
+  }
+
+  public hidePlanningTelegraph() {
+    this.telegraphMesh.visible = false;
+  }
+
+  public cancelAnimations() {
+    this.animToken++;
+  }
+
+  public animateHitFlash(durationMs = 110) {
+    this.hitFlashUntil = performance.now() + durationMs;
   }
 
   public resetIdlePose() {
@@ -425,9 +451,9 @@ export class CharacterMesh {
     const h = this.notifyCanvas.height;
     this.notifyCtx.clearRect(0, 0, w, h);
 
-    let bgColor = 'rgba(15, 23, 42, 0.94)';
-    let borderColor = '#38bdf8';
-    let textColor = '#ffffff';
+    let bgColor: string;
+    let borderColor: string;
+    let textColor: string;
 
     switch (type) {
       case 'action':
@@ -469,13 +495,9 @@ export class CharacterMesh {
 
     this.notifyCtx.save();
     this.notifyCtx.beginPath();
-    const radius = 14;
     const padX = 10;
     const padY = 8;
-    const pillW = w - padX * 2;
-    const pillH = h - padY * 2;
-
-    roundRectPath(this.notifyCtx, padX, padY, pillW, pillH, radius);
+    roundRectPath(this.notifyCtx, padX, padY, w - padX * 2, h - padY * 2, 14);
 
     this.notifyCtx.fillStyle = bgColor;
     this.notifyCtx.strokeStyle = borderColor;
@@ -505,19 +527,14 @@ export class CharacterMesh {
     const h = this.labelCanvas.height;
     this.labelCtx.clearRect(0, 0, w, h);
 
-    const isCritical = hp <= 25 && hp > 0;
+    const isCritical = hp <= 35 && hp > 0;
     const isDead = hp <= 0;
 
-    // Draw background pill
     this.labelCtx.save();
     this.labelCtx.beginPath();
-    const radius = 12;
     const padX = 14;
     const padY = 8;
-    const pillW = w - padX * 2;
-    const pillH = h - padY * 2;
-
-    roundRectPath(this.labelCtx, padX, padY, pillW, pillH, radius);
+    roundRectPath(this.labelCtx, padX, padY, w - padX * 2, h - padY * 2, 12);
 
     if (isDead) {
       this.labelCtx.fillStyle = 'rgba(15, 23, 42, 0.85)';
@@ -537,7 +554,6 @@ export class CharacterMesh {
     this.labelCtx.fill();
     this.labelCtx.stroke();
 
-    // Text
     this.labelCtx.textAlign = 'center';
     this.labelCtx.textBaseline = 'middle';
     this.labelCtx.font = 'bold 22px system-ui, sans-serif';
@@ -576,10 +592,12 @@ export class CharacterMesh {
     if (c) {
       this.combatant = c;
     }
+    this.cancelAnimations();
+    this.hitFlashUntil = 0;
     this.combatant.isAlive = true;
     this.modelGroup.rotation.x = 0;
     this.modelGroup.rotation.z = 0;
-    this.modelGroup.rotation.y = DIR_YAW[this.combatant.facing] || 0;
+    this.modelGroup.rotation.y = DIR_YAW[this.combatant.facing];
     this.modelGroup.position.set(0, 0, 0);
     this.group.position.set(this.combatant.position.x, 0, this.combatant.position.y);
     this.overheadGroup.visible = true;
@@ -590,20 +608,41 @@ export class CharacterMesh {
   }
 
   public update(camera: THREE.Camera) {
+    const nowMs = performance.now();
+
+    const isFlashing = nowMs < this.hitFlashUntil;
+    for (const mat of this.flashMaterials) {
+      if (isFlashing) {
+        mat.emissive.setHex(0xff5544);
+        mat.emissiveIntensity = 0.85;
+      } else if (mat.emissiveIntensity !== 0) {
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+      }
+    }
+
     if (this.combatant.isAlive && this.combatant.health > 0) {
       this.overheadGroup.quaternion.copy(camera.quaternion);
       this.overheadGroup.visible = true;
 
+      if (this.combatant.stagger > 0) {
+        this.staggerRingMesh.visible = true;
+        const now = nowMs * 0.008;
+        (this.staggerRingMesh.material as THREE.MeshBasicMaterial).opacity =
+          0.55 + Math.sin(now * 1.7) * 0.3;
+        this.staggerRingMesh.rotation.z = Math.sin(now * 2.2) * 0.28;
+      } else {
+        this.staggerRingMesh.visible = false;
+      }
+
       // Planning telegraph billboard subtle breathing pulse
       if (this.telegraphMesh.visible) {
-        const pulse = 1.0 + Math.sin(performance.now() * 0.006) * 0.03;
+        const pulse = 1.0 + Math.sin(nowMs * 0.006) * 0.03;
         this.telegraphMesh.scale.set(pulse, pulse, 1);
       }
 
-      // Action notification billboard auto-hide and scale decay
       if (this.notifyMesh.visible) {
-        const now = performance.now();
-        if (now > this.notifyHideTime) {
+        if (nowMs > this.notifyHideTime) {
           this.notifyMesh.visible = false;
         } else {
           this.notifyMesh.scale.lerp(new THREE.Vector3(1, 1, 1), 0.1);
@@ -611,6 +650,7 @@ export class CharacterMesh {
       }
     } else {
       this.overheadGroup.visible = false;
+      this.staggerRingMesh.visible = false;
       this.telegraphMesh.visible = false;
     }
   }
@@ -624,44 +664,44 @@ export class CharacterMesh {
     this.healthBarFill.position.x = -0.43 * (1 - ratio);
 
     const fillMat = this.healthBarFill.material as THREE.MeshBasicMaterial;
-    if (ratio <= 0.25) {
-      fillMat.color.setHex(0xef4444); // Critical red
-    } else if (ratio <= 0.5) {
-      fillMat.color.setHex(0xf59e0b); // Warning amber
+    if (ratio <= 0.35) {
+      fillMat.color.setHex(0xef4444);
+    } else if (ratio <= 0.65) {
+      fillMat.color.setHex(0xf59e0b);
     } else {
-      fillMat.color.setHex(0x22c55e); // Healthy green
+      fillMat.color.setHex(0x22c55e);
     }
 
     this.drawLabel(hp, maxHp);
-
-    if (hp <= 0) {
-      this.overheadGroup.visible = false;
-    } else {
-      this.overheadGroup.visible = true;
-    }
+    this.overheadGroup.visible = hp > 0;
   }
 
   // Snappy hop-step animation
-  public animateStep(to: Position, duration = 300): Promise<void> {
+  public animateStep(to: Position, duration = 200): Promise<void> {
+    const token = ++this.animToken;
     return new Promise((resolve) => {
       const startX = this.group.position.x;
       const startZ = this.group.position.z;
       const startTime = performance.now();
 
       const animate = (time: number) => {
+        if (token !== this.animToken) {
+          resolve();
+          return;
+        }
         const elapsed = time - startTime;
         const t = Math.min(1, elapsed / duration);
 
-        // Linear X/Z + parabolic Y hop
         this.group.position.x = startX + (to.x - startX) * t;
         this.group.position.z = startZ + (to.y - startZ) * t;
-        this.group.position.y = Math.sin(t * Math.PI) * 0.35; // hop height
+        this.group.position.y = Math.sin(t * Math.PI) * 0.35;
 
         if (t < 1) {
           requestAnimationFrame(animate);
         } else {
           this.group.position.set(to.x, 0, to.y);
           this.combatant.position = to;
+          this.resetIdlePose();
           resolve();
         }
       };
@@ -669,114 +709,201 @@ export class CharacterMesh {
     });
   }
 
-  // Two-Stage Fast Strike: Crisp 0.15s Wind-up pull-back, then 0.05s Lightning Jab execution
+  // Smooth knockback slide for Sumo Push displacement
+  public animatePushSlide(to: Position, duration = 200): Promise<void> {
+    const token = ++this.animToken;
+    return new Promise((resolve) => {
+      const startX = this.group.position.x;
+      const startZ = this.group.position.z;
+      const startTime = performance.now();
+
+      const animate = (time: number) => {
+        if (token !== this.animToken) {
+          resolve();
+          return;
+        }
+        const elapsed = time - startTime;
+        const t = Math.min(1, elapsed / duration);
+        const eased = 1 - (1 - t) * (1 - t);
+
+        this.group.position.x = startX + (to.x - startX) * eased;
+        this.group.position.z = startZ + (to.y - startZ) * eased;
+        this.group.position.y = 0;
+        this.modelGroup.rotation.x = -0.22 * (1 - t);
+
+        if (t < 1) {
+          requestAnimationFrame(animate);
+        } else {
+          this.group.position.set(to.x, 0, to.y);
+          this.combatant.position = to;
+          this.resetIdlePose();
+          resolve();
+        }
+      };
+      requestAnimationFrame(animate);
+    });
+  }
+
+  // Continuous wind-up hold for strikes that will be disrupted mid-swing
+  public animateWindUpHold(actionId: string, durationMs = 500): void {
+    const token = ++this.animToken;
+    const isFast = actionId === 'strike_fast';
+    const startTime = performance.now();
+    const total = Math.max(120, durationMs);
+
+    const animate = (time: number) => {
+      if (token !== this.animToken) return;
+      const subT = Math.min(1, (time - startTime) / total);
+
+      if (isFast) {
+        this.modelGroup.rotation.x = -0.15 * subT;
+        this.rightArm.rotation.x = -0.8 * subT;
+        this.swordGroup.rotation.x = 1.35 * subT;
+        this.swordGroup.position.z = 0.1 - 0.18 * subT;
+      } else {
+        this.modelGroup.rotation.x = -0.28 * subT;
+        this.rightArm.rotation.x = -1.8 * subT;
+        this.rightArm.position.y = 0.42 + 0.25 * subT;
+        this.swordGroup.rotation.x = -1.9 * subT;
+        this.swordGroup.position.y = 0.35 + 0.35 * subT;
+      }
+
+      if (subT < 1) {
+        requestAnimationFrame(animate);
+      }
+    };
+    requestAnimationFrame(animate);
+  }
+
+  // Timeline-synchronized strike with ready-pose continuity
+  public animateStrikeAt(
+    isFast: boolean,
+    impactDelayMs: number,
+    fromReadyPose: boolean,
+    onExecute?: () => void
+  ): Promise<void> {
+    const token = ++this.animToken;
+    return new Promise((resolve) => {
+      const startTime = performance.now();
+      const impactMs = Math.max(85, impactDelayMs);
+      const swingMs = Math.min(60, Math.floor(impactMs * 0.45));
+      const raiseMs = impactMs - swingMs;
+      const holdMs = isFast ? 45 : 65;
+      const recoverMs = isFast ? 170 : 210;
+      const totalMs = impactMs + holdMs + recoverMs;
+      let executed = false;
+
+      const animate = (time: number) => {
+        if (token !== this.animToken) {
+          resolve();
+          return;
+        }
+        const elapsed = time - startTime;
+
+        if (elapsed < raiseMs) {
+          const subT = raiseMs > 0 ? elapsed / raiseMs : 1;
+          if (isFast) {
+            if (fromReadyPose) {
+              this.modelGroup.position.y = -0.04;
+              this.modelGroup.rotation.x = 0.16 - 0.20 * subT;
+              this.rightArm.rotation.x = -0.7 - 0.2 * subT;
+              this.rightArm.position.set(0.24, 0.42, -0.08);
+              this.swordGroup.rotation.x = 1.4;
+              this.swordGroup.position.set(0.24, 0.40, 0.06 - 0.14 * subT);
+            } else {
+              this.modelGroup.rotation.x = -0.15 * subT;
+              this.rightArm.rotation.x = -0.8 * subT;
+              this.swordGroup.rotation.x = 1.35 * subT;
+              this.swordGroup.position.z = 0.1 - 0.18 * subT;
+            }
+          } else if (fromReadyPose) {
+            this.modelGroup.position.y = 0.02;
+            this.modelGroup.rotation.x = -0.20 - 0.10 * subT;
+            this.rightArm.rotation.x = -1.6 - 0.25 * subT;
+            this.rightArm.position.set(0.22, 0.62 + 0.05 * subT, 0.04);
+            this.swordGroup.rotation.x = -1.8 - 0.15 * subT;
+            this.swordGroup.position.set(0.22, 0.65 + 0.05 * subT, 0);
+          } else {
+            this.modelGroup.rotation.x = -0.28 * subT;
+            this.rightArm.rotation.x = -1.8 * subT;
+            this.rightArm.position.y = 0.42 + 0.25 * subT;
+            this.swordGroup.rotation.x = -1.9 * subT;
+            this.swordGroup.position.y = 0.35 + 0.35 * subT;
+          }
+        } else if (elapsed < impactMs) {
+          const subT = swingMs > 0 ? (elapsed - raiseMs) / swingMs : 1;
+          if (isFast) {
+            this.modelGroup.position.y = 0;
+            this.modelGroup.rotation.x = -0.04 + 0.40 * subT;
+            this.rightArm.position.set(0.24, 0.42, 0);
+            this.rightArm.rotation.x = -0.9 + 1.65 * subT;
+            this.swordGroup.rotation.x = 1.55;
+            this.swordGroup.position.set(0.24, 0.38, -0.08 + 0.44 * subT);
+          } else {
+            this.modelGroup.position.y = 0;
+            this.modelGroup.rotation.x = -0.30 + 0.70 * subT;
+            this.rightArm.rotation.x = -1.85 + 2.45 * subT;
+            this.rightArm.position.set(0.22, 0.67 - 0.35 * subT, 0);
+            this.swordGroup.rotation.x = -1.95 + 2.75 * subT;
+            this.swordGroup.position.set(0.22, 0.70 - 0.45 * subT, 0.1);
+          }
+        } else if (elapsed < impactMs + holdMs) {
+          if (!executed) {
+            executed = true;
+            onExecute?.();
+          }
+          if (isFast) {
+            this.modelGroup.rotation.x = 0.36;
+            this.rightArm.rotation.x = 0.75;
+            this.swordGroup.rotation.x = 1.55;
+            this.swordGroup.position.set(0.24, 0.38, 0.36);
+          } else {
+            this.modelGroup.rotation.x = 0.40;
+            this.rightArm.rotation.x = 0.60;
+            this.rightArm.position.set(0.22, 0.32, 0);
+            this.swordGroup.rotation.x = 0.80;
+            this.swordGroup.position.set(0.22, 0.25, 0.1);
+          }
+        } else {
+          if (!executed) {
+            executed = true;
+            onExecute?.();
+          }
+          const subT = Math.min(1, (elapsed - impactMs - holdMs) / recoverMs);
+          if (isFast) {
+            this.modelGroup.rotation.x = 0.36 * (1 - subT);
+            this.rightArm.rotation.x = 0.75 * (1 - subT);
+            this.swordGroup.rotation.x = 1.55 * (1 - subT);
+            this.swordGroup.position.z = 0.36 - 0.26 * subT;
+          } else {
+            this.modelGroup.rotation.x = 0.40 * (1 - subT);
+            this.rightArm.rotation.x = 0.60 * (1 - subT);
+            this.rightArm.position.set(0.24, 0.32 + 0.1 * subT, 0);
+            this.swordGroup.rotation.x = 0.80 * (1 - subT);
+            this.swordGroup.position.set(0.24, 0.25 + 0.1 * subT, 0.1);
+          }
+        }
+
+        if (elapsed < totalMs) {
+          requestAnimationFrame(animate);
+        } else {
+          if (!executed) onExecute?.();
+          this.resetIdlePose();
+          resolve();
+        }
+      };
+      requestAnimationFrame(animate);
+    });
+  }
+
   public animateFastStrike(onExecute?: () => void): Promise<void> {
-    return new Promise((resolve) => {
-      const startTime = performance.now();
-      const duration = 280;
-      let executed = false;
-
-      const animate = (time: number) => {
-        const elapsed = time - startTime;
-        const t = Math.min(1, elapsed / duration);
-
-        // Stage 1: Wind-up (0% to 42% - ~120ms): Pull arm and sword back tight
-        if (t < 0.42) {
-          const subT = t / 0.42;
-          this.modelGroup.rotation.x = -0.15 * subT;
-          this.rightArm.rotation.x = -0.8 * subT;
-          this.swordGroup.rotation.x = 1.35 * subT;
-          this.swordGroup.position.z = 0.1 - 0.18 * subT;
-        }
-        // Stage 2: Execute (42% to 68% - ~75ms): Lightning forward jab! Impact triggers right at execution
-        else if (t < 0.68) {
-          if (!executed) {
-            executed = true;
-            onExecute?.();
-          }
-          const subT = (t - 0.42) / 0.26;
-          this.modelGroup.rotation.x = 0.35 * subT;
-          this.rightArm.rotation.x = 0.75 * subT;
-          this.swordGroup.rotation.x = 1.55;
-          this.swordGroup.position.z = -0.08 + 0.42 * subT; // thrust blade far forward
-        }
-        // Stage 3: Smooth return to idle
-        else {
-          const subT = (t - 0.68) / 0.32;
-          this.modelGroup.rotation.x = 0.35 * (1 - subT);
-          this.rightArm.rotation.x = 0.75 * (1 - subT);
-          this.swordGroup.rotation.x = 1.55 * (1 - subT);
-          this.swordGroup.position.z = 0.34 - 0.24 * subT;
-        }
-
-        if (t < 1) {
-          requestAnimationFrame(animate);
-        } else {
-          if (!executed) onExecute?.();
-          this.resetIdlePose();
-          resolve();
-        }
-      };
-      requestAnimationFrame(animate);
-    });
+    return this.animateStrikeAt(true, 120, false, onExecute);
   }
 
-  // Two-Stage Heavy Strike: Dramatic 0.35s Overhead Wind-up, then 0.15s Crashing Slam execution
   public animateHeavyStrike(onExecute?: () => void): Promise<void> {
-    return new Promise((resolve) => {
-      const startTime = performance.now();
-      const duration = 460;
-      let executed = false;
-
-      const animate = (time: number) => {
-        const elapsed = time - startTime;
-        const t = Math.min(1, elapsed / duration);
-
-        // Stage 1: Wind-up (0% to 55% - ~250ms): Dramatic overhead raise
-        if (t < 0.55) {
-          const subT = t / 0.55;
-          this.modelGroup.rotation.x = -0.28 * subT;
-          this.rightArm.rotation.x = -1.8 * subT;
-          this.rightArm.position.y = 0.42 + 0.25 * subT;
-          this.swordGroup.rotation.x = -1.9 * subT;
-          this.swordGroup.position.y = 0.35 + 0.35 * subT;
-        }
-        // Stage 2: Execute (55% to 75% - ~90ms): Massive downward slam impact!
-        else if (t < 0.75) {
-          if (!executed) {
-            executed = true;
-            onExecute?.();
-          }
-          const subT = (t - 0.55) / 0.20;
-          this.modelGroup.rotation.x = -0.28 + 0.68 * subT;
-          this.rightArm.rotation.x = -1.8 + 2.4 * subT;
-          this.rightArm.position.y = 0.67 - 0.35 * subT;
-          this.swordGroup.rotation.x = -1.9 + 2.7 * subT;
-          this.swordGroup.position.y = 0.70 - 0.45 * subT;
-        }
-        // Stage 3: Recovery return to idle
-        else {
-          const subT = (t - 0.75) / 0.25;
-          this.modelGroup.rotation.x = 0.40 * (1 - subT);
-          this.rightArm.rotation.x = 0.6 * (1 - subT);
-          this.rightArm.position.y = 0.32 + 0.1 * subT;
-          this.swordGroup.rotation.x = 0.8 * (1 - subT);
-          this.swordGroup.position.y = 0.25 + 0.1 * subT;
-        }
-
-        if (t < 1) {
-          requestAnimationFrame(animate);
-        } else {
-          if (!executed) onExecute?.();
-          this.resetIdlePose();
-          resolve();
-        }
-      };
-      requestAnimationFrame(animate);
-    });
+    return this.animateStrikeAt(false, 250, false, onExecute);
   }
 
-  // General strike animation dispatch
   public animateStrike(isFast = false, onExecute?: () => void): Promise<void> {
     if (isFast) {
       return this.animateFastStrike(onExecute);
@@ -787,23 +914,26 @@ export class CharacterMesh {
 
   // Firm shield thrust guard animation
   public animateBlock(onExecute?: () => void): Promise<void> {
+    const token = ++this.animToken;
     return new Promise((resolve) => {
-      const origZ = this.shieldMesh.position.z;
+      const origZ = 0.08;
       const startTime = performance.now();
       const duration = 280;
       let executed = false;
 
       const animate = (time: number) => {
+        if (token !== this.animToken) {
+          resolve();
+          return;
+        }
         const elapsed = time - startTime;
         const t = Math.min(1, elapsed / duration);
 
         if (t < 0.25) {
-          // Wind-up: snap forward
           const subT = t / 0.25;
           this.shieldMesh.position.z = origZ + 0.18 * subT;
           this.shieldMesh.rotation.y = -0.22 * subT;
         } else if (t < 0.70) {
-          // Execute: hold guard
           if (!executed) {
             executed = true;
             onExecute?.();
@@ -811,7 +941,6 @@ export class CharacterMesh {
           this.shieldMesh.position.z = origZ + 0.18;
           this.shieldMesh.rotation.y = -0.22;
         } else {
-          // Recovery
           const subT = (t - 0.70) / 0.30;
           this.shieldMesh.position.z = origZ + 0.18 * (1 - subT);
           this.shieldMesh.rotation.y = -0.22 * (1 - subT);
@@ -831,19 +960,24 @@ export class CharacterMesh {
 
   // Recoil wobble when a Step bounces
   public animateBounce(): Promise<void> {
+    const token = ++this.animToken;
     return new Promise((resolve) => {
       const startTime = performance.now();
       const duration = 200;
 
       const animate = (time: number) => {
+        if (token !== this.animToken) {
+          resolve();
+          return;
+        }
         const elapsed = time - startTime;
         const t = Math.min(1, elapsed / duration);
-        this.modelGroup.rotation.z = Math.sin(t * Math.PI * 4) * 0.2 * (1 - t);
+        this.modelGroup.rotation.z = Math.sin(t * Math.PI * 4) * 0.22 * (1 - t);
 
         if (t < 1) {
           requestAnimationFrame(animate);
         } else {
-          this.modelGroup.rotation.z = 0;
+          this.resetIdlePose();
           resolve();
         }
       };
@@ -853,10 +987,13 @@ export class CharacterMesh {
 
   // Defeat fall
   public animateDefeat() {
+    this.cancelAnimations();
     this.combatant.isAlive = false;
     this.modelGroup.rotation.x = Math.PI / 2;
+    this.modelGroup.rotation.z = 0;
     this.modelGroup.position.y = 0.1;
     this.overheadGroup.visible = false;
+    this.staggerRingMesh.visible = false;
     this.telegraphMesh.visible = false;
   }
 }
