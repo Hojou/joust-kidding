@@ -9,7 +9,7 @@ Research for issue #15 (map #12). Date: 2026-12-06.
 3. Software WebGL is slow on CI, so `page.clock.runFor` gets expensive.
 
 Sources:
-- **Hands-on spike:** [`playwright-threejs/`](playwright-threejs/), with its CI workflow in [`.github/workflows/playwright-spike.yml`](../../.github/workflows/playwright-spike.yml) on this branch.
+- **Hands-on spike:** [`playwright-threejs/`](playwright-threejs/), with its CI workflow [`playwright-spike.yml`](https://github.com/Hojou/joust-kidding/blob/367858f/.github/workflows/playwright-spike.yml) (ran only on the research branch; not kept in `main`).
 - **Cited primary-source notes:** [`playwright-threejs-sources.md`](playwright-threejs-sources.md). Claims below marked *(docs)* are cited there; claims marked *(spike)* were measured.
 
 ## Measurements
