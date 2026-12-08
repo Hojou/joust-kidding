@@ -4,3 +4,6 @@ dist/
 .DS_Store
 .env
 .env.*
+
+# Claude Code subagent worktrees (isolation: "worktree")
+.claude/worktrees/

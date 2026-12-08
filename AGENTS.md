@@ -6,7 +6,7 @@ Instructions for coding agents working in this repo (Antigravity, Claude Code, C
 
 ### Issue tracker
 
-Issues are tracked in GitHub Issues on Hojou/joust-kidding (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
+Issues are tracked in GitHub Issues on Hojou/joust-kidding (via the `gh` CLI). See `docs/agents/issue-tracker.md`; before starting an issue, claim it as its **Picking and claiming work** section says.
 
 ### Triage labels
 
@@ -15,6 +15,13 @@ Default vocabulary: needs-triage, needs-info, ready-for-agent, ready-for-human, 
 ### Domain docs
 
 Single-context: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Starting in a worktree
+
+Each worktree starts without `node_modules` and may branch from a stale base. Before changing code:
+
+1. `git fetch origin`, then `git merge-base --is-ancestor origin/main HEAD`. If it fails, merge `origin/main` first.
+2. If `node_modules` is missing, run `npm ci`. Run TypeScript through `npm run typecheck`; `npx tsc` without dependencies installs an unrelated npm package named `tsc`.
 
 ## Validating changes
 
