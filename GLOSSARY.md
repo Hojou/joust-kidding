@@ -21,11 +21,11 @@ _Avoid_: Board, scene
 ### Pacing & Turns
 
 **Combat Cycle**:
-The recurring, fixed-length loop of play, a whole number of beats of the Soundtrack and the same for every player. It opens with the outcome of the previous Combat Cycle (its Resolution Phase) while players already set their next Plan (its Planning Phase), and the server resolves it on a fixed beat without waiting for anyone. A lagging player never stretches it; they get a shorter Planning Phase instead.
+The recurring, fixed-length loop of play: 4 beats of the Soundtrack (2s, one bar), the same for every player. There is one pace; Blitz is gone. It opens with the outcome of the previous Combat Cycle (its Resolution Phase) while players already set their next Plan (its Planning Phase), and the server resolves it on a fixed beat without waiting for anyone. A lagging player never stretches it; they get a shorter Planning Phase instead.
 _Avoid_: Turn, tick, round, beat
 
 **Planning Phase**:
-The window from the start of a Combat Cycle until a player's own countdown ends, in which they set and change their secret Plan. Each player's countdown ends early enough for their Plan to reach the server in time, so the window is the Combat Cycle minus that player's RTT and a small safety margin: a lagging player pays for their own lag, and nobody else waits for them.
+The window from the start of a Combat Cycle until a player's own countdown ends, in which they set and change their secret Plan. Each player's countdown ends early enough for their Plan to reach the server in time, so the window is the Combat Cycle minus that player's RTT and a 60ms safety margin (about 1.92s at 20ms RTT, 1.74s at 200ms): a lagging player pays for their own lag, and nobody else waits for them.
 _Avoid_: Turn, input phase, think time
 
 **Resolution Phase**:
@@ -33,7 +33,7 @@ The start of a Combat Cycle, where the outcome of the previous Combat Cycle is s
 _Avoid_: Tick, execution phase, animation window
 
 **Locked Moment**:
-The short gap between a player's countdown ending and the next Combat Cycle's outcome reaching them: their RTT plus the safety margin. Their Plan is on its way to the server; anything they press now goes to the next Combat Cycle's Plan.
+The short gap between a player's countdown ending and the next Combat Cycle's outcome reaching them: their RTT plus the 60ms safety margin. Their Plan is on its way to the server; anything they press now goes to the next Combat Cycle's Plan.
 _Avoid_: Lock-In, dead time
 
 **Plan**:
@@ -123,7 +123,7 @@ _Avoid_: Trap, obstacle
 ### Audio & Soundscape
 
 **Soundtrack**:
-The continuous procedural medieval tavern/festival background music driving arena atmosphere and timing, locked to 120 BPM in 4/4 meter (two bars per Combat Cycle).
+The continuous procedural medieval tavern/festival background music driving arena atmosphere and timing, locked to 120 BPM in 4/4 meter (one bar, 4 beats, per Combat Cycle).
 _Avoid_: BGM, song, music track
 
 **Audio Cue**:
