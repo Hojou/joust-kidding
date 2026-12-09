@@ -55,9 +55,6 @@ export class HudManager {
   private criticalRetreatAlert: HTMLElement;
   private rosterList: HTMLElement;
 
-  public selectedAction = 'step';
-  public selectedDirection: Direction | undefined = undefined;
-
   constructor(callbacks: HudCallbacks) {
     this.turnDisplay = requireElement('turn-display');
     this.timeDisplay = requireElement('time-display');
@@ -148,13 +145,6 @@ export class HudManager {
     window.addEventListener('blur', () => {
       callbacks.onKeysReleased();
     });
-  }
-
-  public resetSelection() {
-    this.selectedDirection = undefined;
-    this.selectedAction = 'step';
-    this.setAction('step');
-    this.setDirection(undefined);
   }
 
   public updatePing(rttMs: number) {
@@ -284,7 +274,6 @@ export class HudManager {
   }
 
   public setAction(actionId: string) {
-    this.selectedAction = actionId;
     this.slotStep.classList.toggle('selected', actionId === 'step');
     this.slotStrikeFast.classList.toggle('selected', actionId === 'strike_fast');
     this.slotStrikeHeavy.classList.toggle('selected', actionId === 'strike_heavy');
@@ -292,7 +281,6 @@ export class HudManager {
   }
 
   public setDirection(dir: Direction | undefined) {
-    this.selectedDirection = dir;
     for (const [buttonId, d] of DIRECTION_BUTTONS) {
       const btn = document.getElementById(buttonId);
       if (btn) {
