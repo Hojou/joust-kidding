@@ -40,17 +40,27 @@ export interface TimingConfig {
   maxLagGraceMs: number;
 }
 
+/**
+ * How an Action plays out on the Speed timeline. The engine reads it instead of
+ * matching Action ids, so a new strike or Reflex (e.g. Parry) is data only.
+ *
+ * - `hold`: stands still on its own tile.
+ * - `step`: moves one tile in its direction. Never Disrupted.
+ * - `strike`: hits the tile in its direction. Disrupted if a faster strike hits its actor first.
+ * - `reflex`: guards against strikes from its direction, from its Speed on. Disrupted
+ *   like a strike.
+ */
+export type ActionKind = 'hold' | 'step' | 'strike' | 'reflex';
+
 export interface ActionDefinition {
   id: string;
   name: string;
   description: string;
+  kind: ActionKind;
   baseSpeed: number; // in seconds (e.g. 0.10, 0.20, 0.35, 0.50)
   windUpTime: number; // in seconds (e.g. 0.05, 0.15, 0.35)
-  executeTime: number; // in seconds (e.g. 0.05, 0.15, 0.20)
   range: number;
-  targetType: 'self' | 'adjacent_orthogonal' | 'adjacent_all' | 'direction';
   damage: number;
-  isReflex?: boolean;
   /**
    * A strike that lands through a frontal Block (Guard Break) for full damage, breaking
    * it. An explicit flag, never inferred from Speed (ADR 0007).
@@ -60,7 +70,6 @@ export interface ActionDefinition {
   staggerApplies: boolean;
   /** Stagger (seconds) each outcome gives this Action's own actor on its next Action. A missing entry means 0. */
   staggerByOutcome: Partial<Record<ActionOutcome, number>>;
-  pushPowerModifier?: number;
 }
 
 export interface CharacterClassDefinition {
@@ -129,6 +138,7 @@ export type ResolutionEventType =
   | 'strike_disrupted'
   | 'block_guard'
   | 'block_whiff'
+  | 'block_disrupted' // a Reflex hit by a faster strike before it came up
   | 'combatant_defeat';
 
 export interface ScheduledActionSummary {
