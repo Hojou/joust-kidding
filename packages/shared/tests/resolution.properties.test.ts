@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { ACTIONS } from '../src/config/actions.js';
+import { ActionCatalogue, CATALOGUE } from '../src/config/catalogue.js';
 import { manhattanDistance } from '../src/engine/grid.js';
 import { resolveTurn } from '../src/engine/resolution.js';
 import { normalizeAction } from '../src/engine/actionChoice.js';
@@ -11,12 +12,14 @@ import {
   Direction,
   RoundResolutionResult,
 } from '../src/types.js';
+import { TEST_CATALOGUE } from './testCatalogue.js';
 
 // Invariants of `resolveTurn` over random setups. Add one `it` per rule next to these
 // (e.g. #28, #29, #36), all drawing from the shared `cycleArb` generator.
 // On failure fast-check prints the seed and the shrunk counterexample.
 
 interface Cycle {
+  catalogue: ActionCatalogue;
   combatants: Record<string, Combatant>;
   actions: Record<string, ActionChoice>;
   gridWidth: number;
@@ -29,18 +32,21 @@ const STAGGER_AMOUNTS = [
 ];
 const DIRECTIONS: Direction[] = ['N', 'S', 'E', 'W'];
 
-const combatantTraitsArb = fc.record({
+const combatantTraitsArb = (catalogue: ActionCatalogue) => fc.record({
   facing: fc.constantFrom(...DIRECTIONS),
   pushPower: fc.integer({ min: 1, max: 5 }),
   health: fc.integer({ min: 1, max: 100 }),
   stagger: fc.constantFrom(...STAGGER_AMOUNTS),
-  actionId: fc.constantFrom(...Object.keys(ACTIONS)),
+  actionId: fc.constantFrom(...Object.keys(catalogue.actions)),
   // No direction means "use my Facing", as the client sends it.
   direction: fc.option(fc.constantFrom(...DIRECTIONS), { nil: undefined }),
 });
 
-/** 2–6 living combatants on distinct tiles of a small Map, each with a random Action. */
-const cycleArb: fc.Arbitrary<Cycle> = fc
+/**
+ * 2–6 living combatants on distinct tiles of a small Map, each with a random Action from
+ * the catalogue.
+ */
+const cycleArbOf = (catalogue: ActionCatalogue): fc.Arbitrary<Cycle> => fc
   .record({
     gridWidth: fc.integer({ min: 3, max: 5 }),
     gridHeight: fc.integer({ min: 3, max: 5 }),
@@ -52,7 +58,7 @@ const cycleArb: fc.Arbitrary<Cycle> = fc
         maxLength: 6,
       })
       .chain((tiles) =>
-        fc.tuple(...tiles.map(() => combatantTraitsArb)).map((traits): Cycle => {
+        fc.tuple(...tiles.map(() => combatantTraitsArb(catalogue))).map((traits): Cycle => {
           const combatants: Record<string, Combatant> = {};
           const actions: Record<string, ActionChoice> = {};
           traits.forEach((t, i) => {
@@ -72,13 +78,22 @@ const cycleArb: fc.Arbitrary<Cycle> = fc
             };
             actions[id] = { actionId: t.actionId, direction: t.direction };
           });
-          return { combatants, actions, gridWidth, gridHeight };
+          return { catalogue, combatants, actions, gridWidth, gridHeight };
         })
       )
   );
 
+const cycleArb = cycleArbOf(CATALOGUE);
+
 function run(cycle: Cycle): RoundResolutionResult {
-  return resolveTurn(1, cycle.combatants, cycle.actions, cycle.gridWidth, cycle.gridHeight);
+  return resolveTurn(
+    1,
+    cycle.combatants,
+    cycle.actions,
+    cycle.gridWidth,
+    cycle.gridHeight,
+    cycle.catalogue
+  );
 }
 
 /** The Action a combatant really takes: its choice, or Hold if the choice is illegal. */
@@ -87,8 +102,8 @@ function actionOf(cycle: Cycle, id: string): ActionDefinition {
   const choice = cycle.actions[id];
   if (!combatant || !choice) throw new Error(`no combatant or choice for ${id}`);
   const map = { width: cycle.gridWidth, height: cycle.gridHeight };
-  const normalized = normalizeAction(combatant, choice, map);
-  const action = ACTIONS[normalized.accepted ? normalized.action.actionId : 'hold'];
+  const normalized = normalizeAction(combatant, choice, map, cycle.catalogue);
+  const action = cycle.catalogue.actions[normalized.accepted ? normalized.action.actionId : 'hold'];
   if (!action) throw new Error(`no Action for ${id}`);
   return action;
 }
@@ -194,6 +209,27 @@ describe('resolveTurn properties', () => {
         }
       }),
       // About 1 random cycle in 80 has a Guard Break, so run enough to reach ~25 of them.
+      { numRuns: 2000 }
+    );
+  });
+
+  it('counts a Reflex only if it comes up in time (#31)', () => {
+    fc.assert(
+      // Test-only Actions put Reflexes before, at and after the strikes' Speeds.
+      fc.property(cycleArbOf(TEST_CATALOGUE), (cycle) => {
+        const { events } = run(cycle);
+        const guardRaisedAt = (id: string) =>
+          events.find((e) => e.type === 'block_guard' && e.actorId === id)?.speedTimestamp;
+        for (const e of events) {
+          if (e.type !== 'strike_blocked' && e.type !== 'strike_guard_break') continue;
+          const raisedAt = e.targetId === undefined ? undefined : guardRaisedAt(e.targetId);
+          expect(raisedAt).toBeDefined();
+          expect(raisedAt).toBeLessThanOrEqual(e.speedTimestamp ?? 0);
+        }
+        for (const e of events.filter((ev) => ev.type === 'block_disrupted')) {
+          expect(guardRaisedAt(e.actorId)).toBeUndefined();
+        }
+      }),
       { numRuns: 2000 }
     );
   });

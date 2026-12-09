@@ -1,5 +1,5 @@
-import { ACTIONS, HOLD_ACTION } from '../config/actions.js';
-import { CLASSES } from '../config/warrior.js';
+import { HOLD_ACTION } from '../config/actions.js';
+import { ActionCatalogue, CATALOGUE } from '../config/catalogue.js';
 import {
   ActionChoice,
   ActionDefinition,
@@ -53,18 +53,21 @@ const DIRECTIONS = new Set<string>(Object.keys(DIRECTION_VECTORS));
  * - A Step must end on a tile that can be entered. A Step toward another combatant is
  *   legal (tile contests settle it); strikes and Blocks may point anywhere, even at a wall.
  * - Speed is the base Speed plus the combatant's Stagger, if Stagger applies to the Action.
+ *
+ * `catalogue` holds the Actions and classes to check against; tests may add their own.
  */
 export function normalizeAction(
   combatant: Combatant,
   choice: ActionChoice,
-  map: MapSize
+  map: MapSize,
+  catalogue: ActionCatalogue = CATALOGUE
 ): NormalizedAction {
   if (!combatant.isAlive) return reject('dead');
   if (choice.actionId === HOLD_ACTION.id) return accept(holdAction(combatant));
 
-  const def = ACTIONS[choice.actionId];
+  const def = catalogue.actions[choice.actionId];
   if (!def) return reject('unknown_action');
-  if (!CLASSES[combatant.classId]?.availableActionIds.includes(def.id)) {
+  if (!catalogue.classes[combatant.classId]?.availableActionIds.includes(def.id)) {
     return reject('not_in_class');
   }
 
@@ -72,7 +75,7 @@ export function normalizeAction(
   if (!DIRECTIONS.has(direction)) return reject('invalid_direction');
 
   const action = schedule(combatant, def, direction);
-  if (def.id === 'step' && !isEnterable(action.target, map)) return reject('unenterable_tile');
+  if (def.kind === 'step' && !isEnterable(action.target, map)) return reject('unenterable_tile');
   return accept(action);
 }
 
@@ -97,8 +100,7 @@ function schedule(
   return {
     actionId: def.id,
     direction,
-    target:
-      def.targetType === 'self' ? { ...combatant.position } : getNeighbor(combatant.position, direction),
+    target: def.kind === 'hold' ? { ...combatant.position } : getNeighbor(combatant.position, direction),
     speed: Math.round((def.baseSpeed + stagger) * 1000) / 1000,
   };
 }
