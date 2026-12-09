@@ -21,19 +21,23 @@ _Avoid_: Board, scene
 ### Pacing & Turns
 
 **Combat Cycle**:
-The recurring loop of a Planning Phase followed by a Resolution Phase. Both phases have fixed lengths, so every Combat Cycle has the same rhythm; only a lagging player can stretch it, and only up to a cap.
+The recurring, fixed-length loop of play, a whole number of beats of the Soundtrack and the same for every player. It opens with the outcome of the previous Combat Cycle (its Resolution Phase) while players already set their next Plan (its Planning Phase), and the server resolves it on a fixed beat without waiting for anyone. A lagging player never stretches it; they get a shorter Planning Phase instead.
 _Avoid_: Turn, tick, round, beat
 
 **Planning Phase**:
-The fixed-length window in which all players simultaneously set and change their secret Plan. It never ends early, and every player gets the same time to react, however far away they are.
+The window from the start of a Combat Cycle until a player's own countdown ends, in which they set and change their secret Plan. Each player's countdown ends early enough for their Plan to reach the server in time, so the window is the Combat Cycle minus that player's RTT and a small safety margin: a lagging player pays for their own lag, and nobody else waits for them.
 _Avoid_: Turn, input phase, think time
 
 **Resolution Phase**:
-The fixed-length window in which every combatant's Plan plays out at once, in order of Speed, and players watch the outcome. A player can already set their Plan for the next Combat Cycle during it.
+The start of a Combat Cycle, where the outcome of the previous Combat Cycle is shown: every Combat Badge appears at once as the Combat Cycle starts, so players can read the outcome and plan, while the animation plays out underneath in order of Speed and may run on into the Combat Cycle. It overlaps the Planning Phase; it is never time spent only watching.
 _Avoid_: Tick, execution phase, animation window
 
+**Locked Moment**:
+The short gap between a player's countdown ending and the next Combat Cycle's outcome reaching them: their RTT plus the safety margin. Their Plan is on its way to the server; anything they press now goes to the next Combat Cycle's Plan.
+_Avoid_: Lock-In, dead time
+
 **Plan**:
-The Action, with its direction, that a player has set for a Combat Cycle. It can be changed freely until the Planning Phase ends, and set during the Resolution Phase for the next Combat Cycle. Only a legal Action can become the Plan; an illegal one leaves the previous Plan, and a player with no Plan Holds.
+The Action, with its direction, that a player has set for a Combat Cycle. It can be changed freely until the player's countdown ends; anything set during the Locked Moment is the next Combat Cycle's Plan. The server uses the newest Plan that reached it before it resolves. Only a legal Action can become the Plan; an illegal one leaves the previous Plan, and a player with no Plan Holds.
 _Avoid_: Lock-In, commit, submit, ready-up, order
 
 ### Combatants & Archetypes
