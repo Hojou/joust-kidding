@@ -1,6 +1,6 @@
 # 8. Adaptive Early Resolution and RTT-Fair Per-Player Deadlines
 
-> **Status**: Accepted (revises timing constraints in [ADR 0004](./0004-continuous-speed-timeline-and-momentum-modifiers.md) and [ADR 0006](./0006-procedural-web-audio-and-120-bpm-combat-cycle.md))
+> **Status**: Accepted; early resolution superseded by [ADR 0009](./0009-fixed-length-combat-cycle.md), RTT-fair deadlines still in force (revises timing constraints in [ADR 0004](./0004-continuous-speed-timeline-and-momentum-modifiers.md) and [ADR 0006](./0006-procedural-web-audio-and-120-bpm-combat-cycle.md))
 
 We decided to replace the mandatory fixed 3.0-second Planning Phase and 2.0-second Resolution Phase waits with an **adaptive Planning Phase** (`minPlanningMs` floor + `earlySettleMs` post-input combo settle grace once all alive human players have committed an Action, capped by `maxPlanningMs`) paired with a tight **concurrent Resolution Phase** (`~1.3s` Normal / `~1.1s` Blitz). In addition, to ensure fairness across high-latency links (e.g., Denmark–India), every client runs an identical local `maxPlanningMs` countdown and locks input at `0.0s`, while the server measures each client's RTT via WebSocket `ping`/`pong` and grants each player a personal wire-travel grace (`min(maxLagGraceMs, ceil(rttMs + jitterMarginMs))`), rejecting late packets from low-ping players after their own deadline expires.
 
