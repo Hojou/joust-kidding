@@ -151,6 +151,23 @@ describe('scheduleResolutionCues', () => {
     expect(healthIndex).toBeLessThan(defeatIndex);
   });
 
+  it('plays a Disrupted Block as a knocked-aside guard with the DISRUPTED badge at its actor', () => {
+    const events: ResolutionEvent[] = [
+      { speedTimestamp: 0.1, type: 'block_disrupted', badge: 'DISRUPTED', actorId: 'b', actionId: 'block', message: 'b knocked aside' },
+    ];
+
+    const cues = scheduleResolutionCues(result(events), before);
+
+    expect(ofKind(cues, 'badge')).toEqual([
+      { kind: 'badge', atMs: 0, badge: 'DISRUPTED', tile: { x: 2, y: 1 } },
+    ]);
+    expect(ofKind(cues, 'guard_disrupted')).toEqual([
+      { kind: 'guard_disrupted', atMs: 100, combatantId: 'b' },
+    ]);
+    expect(ofKind(cues, 'guard')).toEqual([]);
+    expect(ofKind(cues, 'log')).toEqual([{ kind: 'log', atMs: 100, message: 'b knocked aside' }]);
+  });
+
   it('turns a combatant whose Facing changed, even without moving', () => {
     const updated = { ...before, b: { ...warrior('b'), position: { x: 2, y: 1 }, facing: 'N' as const } };
     const events: ResolutionEvent[] = [

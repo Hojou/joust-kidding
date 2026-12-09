@@ -650,6 +650,14 @@ class GameApp {
           void actor?.animateBounce();
         });
         return;
+      case 'guard_disrupted':
+        at(cue.atMs, () => {
+          const actor = mesh(cue.combatantId);
+          actor?.showCombatNotification('⚠️ GUARD DISRUPTED!', 'disrupted', 1150);
+          void actor?.animateBounce();
+          this.scene.triggerShake(0.09, 95);
+        });
+        return;
       case 'strike':
         at(cue.atMs, () => this.playStrike(cue, mesh(cue.combatantId), mesh(cue.targetId), highlight));
         return;

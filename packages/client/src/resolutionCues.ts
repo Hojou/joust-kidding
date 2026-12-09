@@ -31,6 +31,8 @@ export type ResolutionCue =
   | { kind: 'bounce'; atMs: number; combatantId: string }
   | { kind: 'guard'; atMs: number; combatantId: string; tile?: Position }
   | { kind: 'guard_whiff'; atMs: number; combatantId: string }
+  /** A Block knocked aside by a faster strike before it came up. */
+  | { kind: 'guard_disrupted'; atMs: number; combatantId: string }
   | {
       kind: 'wind_up';
       atMs: number;
@@ -77,6 +79,7 @@ const KIND_ORDER: Record<ResolutionCue['kind'], number> = {
   bounce: 4,
   guard: 4,
   guard_whiff: 4,
+  guard_disrupted: 4,
   strike: 4,
   health: 5,
   defeat: 6,
@@ -186,6 +189,10 @@ export function scheduleResolutionCues(
       case 'block_whiff':
         cues.push({ kind: 'log', atMs, message: event.message });
         cues.push({ kind: 'guard_whiff', atMs, combatantId: event.actorId });
+        break;
+      case 'block_disrupted':
+        cues.push({ kind: 'log', atMs, message: event.message });
+        cues.push({ kind: 'guard_disrupted', atMs, combatantId: event.actorId });
         break;
       case 'combatant_defeat':
         cues.push({ kind: 'log', atMs, message: event.message });
