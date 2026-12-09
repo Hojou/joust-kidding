@@ -119,7 +119,8 @@ export class BoardRenderer {
     targetY: number,
     actionId: string,
     dir: string,
-    windUpTime = 0.15
+    windUpTime = 0.15,
+    isQueued = false
   ) {
     const ctx = this.telegraphCtx;
     ctx.clearRect(0, 0, 256, 256);
@@ -228,7 +229,8 @@ export class BoardRenderer {
 
     ctx.font = 'bold 15px system-ui, sans-serif';
     ctx.fillStyle = '#f8fafc';
-    ctx.fillText(`[${dir}] • WIND-UP: ${windUpTime.toFixed(2)}s`, w / 2, h / 2 + 50);
+    const subtitle = isQueued ? `[${dir}] • QUEUED NEXT` : `[${dir}] • WIND-UP: ${windUpTime.toFixed(2)}s`;
+    ctx.fillText(subtitle, w / 2, h / 2 + 50);
 
     ctx.restore();
     this.telegraphTexture.needsUpdate = true;

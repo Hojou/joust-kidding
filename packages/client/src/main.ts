@@ -3,11 +3,11 @@ import {
   Combatant,
   Direction,
   getDirectionTowards,
-  ActionChoice,
   HOLD,
   MapSize,
   NormalizedAction,
   normalizeAction,
+  PhaseType,
   ResolutionEvent,
   RoundResolutionResult,
   ServerMessage,
@@ -17,6 +17,14 @@ import {
 } from '@game/shared';
 import * as THREE from 'three';
 import { AudioCues } from './audio.js';
+import {
+  BufferedInput,
+  choiceFromSelection,
+  formatActionSummary,
+  getInputMode,
+  InputMode,
+  PlanningInputState,
+} from './inputState.js';
 import { NetworkManager } from './network.js';
 import { BoardRenderer } from './renderer/board.js';
 import { CharacterMesh } from './renderer/character.js';
@@ -51,16 +59,14 @@ class GameApp {
   private localCombatants: Record<string, Combatant> = {};
   private myPlayerId: string | null = null;
 
-  private selectedAction = 'step';
-  /** `undefined`: no direction picked, so Step means Hold and anything else uses Facing. */
-  private selectedDirection: Direction | undefined = undefined;
+  private inputState = new PlanningInputState();
   private mapSize: MapSize = { width: 7, height: 7 };
   private isResolvingPhase = false;
   private inputLocked = false;
-  private currentPhase = 'waiting';
+  private awaitingResolutionResults = false;
+  private currentPhase: PhaseType = 'waiting';
   private combatantCount = 1;
   private currentTiming: TimingConfig = { ...TIMING_PRESETS.normal };
-  private bufferedInput: { action?: string; direction?: Direction } | null = null;
 
   // Continuous smooth timer tracking
   private phaseStartTime = performance.now();
@@ -84,18 +90,7 @@ class GameApp {
     this.hud = new HudManager({
       onActionSelect: (actionId) => this.handleActionInput(actionId),
       onDirectionSelect: (dir) => this.handleDirectionInput(dir),
-      onCancel: () => {
-        if (!this.canAcceptPlanningInput()) return;
-        this.selectedDirection = undefined;
-        this.selectedAction = 'step';
-        this.board.clearHighlight('player');
-        this.board.clearTargetTelegraph();
-        const myChar = this.myPlayerId ? this.characters.get(this.myPlayerId) : undefined;
-        if (myChar) myChar.clearPlanningIntent();
-        this.hud.resetSelection();
-        this.hud.setCommitted(false);
-        this.network.send({ type: 'cancel_action' });
-      },
+      onCancel: () => this.handleCancelInput(),
       onAddBot: (isDummy?: boolean) => {
         this.network.send({ type: 'add_bot', isDummy: isDummy ?? false });
       },
@@ -104,14 +99,13 @@ class GameApp {
         this.resolutionRunId++;
         this.isResolvingPhase = false;
         this.inputLocked = false;
-        this.bufferedInput = null;
+        this.awaitingResolutionResults = false;
+        this.inputState.resetAll();
         this.board.clearAllHighlights();
         this.board.clearTargetTelegraph();
         for (const char of this.characters.values()) {
           char.clearPlanningIntent();
         }
-        this.selectedAction = 'step';
-        this.selectedDirection = undefined;
         this.hud.resetSelection();
         this.hud.setCommitted(false);
         this.network.send({ type: 'start_round' });
@@ -134,55 +128,156 @@ class GameApp {
     this.animate();
   }
 
-  private canAcceptPlanningInput(): boolean {
-    return !this.isResolvingPhase && !this.inputLocked && this.currentPhase === 'planning';
+  private currentInputMode(): InputMode {
+    if (!this.myPlayerId) return 'disabled';
+    const isAlive = this.localCombatants[this.myPlayerId]?.isAlive ?? false;
+    return getInputMode(this.currentPhase, this.inputLocked, isAlive);
   }
 
-  private canBufferNextTurnInput(now: number): boolean {
-    if (!this.isResolvingPhase) return false;
-    const remainingMs = this.phaseDurationMs - (now - this.phaseStartTime);
-    return remainingMs <= 280;
+  private canPreviewBufferedAction(): boolean {
+    return (
+      this.isResolvingPhase &&
+      !this.awaitingResolutionResults &&
+      (this.activeTimeline === null || this.activeTimeline.finished)
+    );
+  }
+
+  private finalizeActiveTimelineIfPending(): void {
+    if (this.activeTimeline && !this.activeTimeline.finished) {
+      this.activeTimeline.finished = true;
+      this.activeTimeline.onFinish();
+    }
+  }
+
+  private actionHighlightColor(actionId: string): number {
+    if (actionId === 'strike_fast') return 0xf59e0b;
+    if (actionId === 'strike_heavy') return 0xef4444;
+    if (actionId === 'block') return 0x06b6d4;
+    return 0x3b82f6;
+  }
+
+  private applyBufferedFeedback(buffer: BufferedInput): void {
+    this.hud.setAction(buffer.action);
+    this.hud.setDirection(buffer.direction);
+    this.hud.setQueued(formatActionSummary(buffer.action, buffer.direction));
+    this.updateBufferedTargetHighlight();
+  }
+
+  private updateBufferedTargetHighlight(): void {
+    if (!this.myPlayerId || !this.canPreviewBufferedAction()) return;
+
+    const buffered = this.inputState.bufferedInput;
+    const myChar = this.characters.get(this.myPlayerId);
+    if (!buffered || !myChar || !myChar.combatant.isAlive) {
+      this.board.clearHighlight('player');
+      this.board.clearTargetTelegraph();
+      return;
+    }
+
+    const planned = normalizeAction(
+      myChar.combatant,
+      choiceFromSelection(buffered.action, buffered.direction),
+      this.mapSize
+    );
+    if (!planned.accepted) {
+      this.board.clearHighlight('player');
+      this.board.clearTargetTelegraph();
+      this.hud.setCommitted(
+        false,
+        `CANNOT ${formatActionSummary(buffered.action, buffered.direction)}`
+      );
+      return;
+    }
+
+    const { actionId, direction: effectiveDir, target: targetPos } = planned.action;
+    if (actionId !== HOLD.actionId && buffered.direction === undefined) {
+      this.hud.setDirection(effectiveDir);
+    }
+    this.hud.setQueued(
+      formatActionSummary(actionId, actionId === HOLD.actionId ? undefined : effectiveDir)
+    );
+
+    const actionDef = ACTIONS[actionId];
+    if (!actionDef || actionId === HOLD.actionId) {
+      this.board.clearHighlight('player');
+      this.board.clearTargetTelegraph();
+      return;
+    }
+
+    // Draw only the board projection so post-resolution facing and combat badges stay intact.
+    this.board.setTargetTelegraph(
+      myChar.combatant.position.x,
+      myChar.combatant.position.y,
+      targetPos.x,
+      targetPos.y,
+      actionId,
+      effectiveDir,
+      actionDef.windUpTime,
+      true
+    );
+    this.board.setHighlight(targetPos.x, targetPos.y, this.actionHighlightColor(actionId), 'player');
   }
 
   private handleActionInput(actionId: string) {
-    if (this.canAcceptPlanningInput()) {
-      this.selectedAction = actionId;
-      this.showPlannedDirection();
-      this.updateTargetHighlight();
-      this.autoCommitAction();
-      return;
+    const result = this.inputState.selectAction(actionId, this.currentInputMode());
+    switch (result.kind) {
+      case 'ignored':
+        return;
+      case 'planning':
+        this.hud.setAction(result.selection.action);
+        this.hud.setDirection(result.selection.direction);
+        this.showPlannedDirection();
+        this.updateTargetHighlight();
+        this.autoCommitAction();
+        return;
+      case 'buffered':
+        this.applyBufferedFeedback(result.buffer);
+        return;
     }
-
-    if (this.canBufferNextTurnInput(performance.now())) {
-      this.bufferedInput = {
-        ...this.bufferedInput,
-        action: actionId,
-      };
-      this.hud.setCommitted(false, `QUEUED NEXT: ${actionId.toUpperCase()}`);
-      return;
-    }
-
-    this.hud.setAction(this.selectedAction);
   }
 
   private handleDirectionInput(dir: Direction | undefined) {
-    if (this.canAcceptPlanningInput()) {
-      this.selectedDirection = dir;
-      this.updateTargetHighlight();
-      this.autoCommitAction();
-      return;
+    const result = this.inputState.selectDirection(dir, this.currentInputMode());
+    switch (result.kind) {
+      case 'ignored':
+        return;
+      case 'planning':
+        this.hud.setAction(result.selection.action);
+        this.hud.setDirection(result.selection.direction);
+        this.updateTargetHighlight();
+        this.autoCommitAction();
+        return;
+      case 'buffered':
+        this.applyBufferedFeedback(result.buffer);
+        return;
     }
+  }
 
-    if (this.canBufferNextTurnInput(performance.now())) {
-      this.bufferedInput = {
-        ...this.bufferedInput,
-        direction: dir,
-      };
-      this.hud.setCommitted(false, `QUEUED NEXT → ${dir ?? 'HOLD'}`);
-      return;
+  private handleCancelInput() {
+    const result = this.inputState.cancel(this.currentInputMode());
+    switch (result.kind) {
+      case 'ignored':
+        return;
+      case 'cancelled_planning': {
+        this.board.clearHighlight('player');
+        this.board.clearTargetTelegraph();
+        const myChar = this.myPlayerId ? this.characters.get(this.myPlayerId) : undefined;
+        if (myChar) myChar.clearPlanningIntent();
+        this.hud.resetSelection();
+        this.hud.setCommitted(false);
+        this.network.send({ type: 'cancel_action' });
+        return;
+      }
+      case 'cancelled_buffer':
+        this.board.clearHighlight('player');
+        this.board.clearTargetTelegraph();
+        this.hud.resetSelection();
+        this.hud.setCommitted(
+          false,
+          this.isResolvingPhase ? 'RESOLVING — QUEUE NEXT' : 'LOCKED — QUEUE NEXT'
+        );
+        return;
     }
-
-    this.hud.setDirection(this.selectedDirection);
   }
 
   private handleServerMessage(msg: ServerMessage) {
@@ -196,6 +291,13 @@ class GameApp {
         this.mapSize = { width: msg.state.gridWidth, height: msg.state.gridHeight };
         this.combatantCount = Object.keys(msg.state.combatants).length;
         this.isResolvingPhase = msg.state.phase === 'resolution';
+
+        if (msg.state.phase === 'round_over' || msg.state.phase === 'waiting') {
+          this.awaitingResolutionResults = false;
+          this.inputState.clearBuffer();
+          this.board.clearHighlight('player');
+          this.board.clearTargetTelegraph();
+        }
 
         if (this.isResolvingPhase && this.activeTimeline && !this.activeTimeline.finished) {
           for (const [id, c] of Object.entries(msg.state.combatants)) {
@@ -217,6 +319,9 @@ class GameApp {
           this.combatantCount
         );
         this.hud.updateCombatants(this.localCombatants, this.myPlayerId);
+        if (this.canPreviewBufferedAction()) {
+          this.updateBufferedTargetHighlight();
+        }
 
         if (!this.isResolvingPhase && msg.state.phase === 'planning') {
           const now = performance.now();
@@ -247,50 +352,83 @@ class GameApp {
         this.currentPhase = msg.phase;
         this.phaseStartTime = performance.now();
         this.phaseDurationMs = msg.durationSeconds * 1000;
+        this.hud.updatePhase(
+          msg.phase,
+          msg.durationSeconds,
+          msg.turnNumber,
+          this.combatantCount
+        );
 
-        if (msg.phase === 'planning') {
-          this.activeTimeline = null;
-          this.resolutionRunId++;
-          this.isResolvingPhase = false;
-          this.inputLocked = false;
-          this.board.clearAllHighlights();
-          this.board.clearTargetTelegraph();
-          for (const char of this.characters.values()) {
-            char.clearPlanningIntent();
-          }
-          this.selectedAction = 'step';
-          this.selectedDirection = undefined;
-          this.hud.resetSelection();
-          this.hud.setCommitted(false);
-
-          if (this.bufferedInput) {
-            if (this.bufferedInput.action) {
-              this.selectedAction = this.bufferedInput.action;
-              this.hud.setAction(this.bufferedInput.action);
-            }
-            if (this.bufferedInput.direction) {
-              this.selectedDirection = this.bufferedInput.direction;
-              this.hud.setDirection(this.bufferedInput.direction);
-            }
-            this.bufferedInput = null;
-            this.updateTargetHighlight();
-            this.autoCommitAction();
-          } else {
-            this.updateTargetHighlight();
-          }
-
-          this.hud.logTicker(`--- Turn ${msg.turnNumber} Planning Started ---`);
-        } else if (msg.phase === 'resolution') {
-          this.isResolvingPhase = true;
-          this.inputLocked = true;
-          this.board.clearTargetTelegraph();
-          this.board.clearHighlight('player');
-          for (const [id, char] of this.characters.entries()) {
-            if (id === this.myPlayerId) {
-              char.hidePlanningTelegraph();
-            } else {
+        switch (msg.phase) {
+          case 'planning': {
+            this.finalizeActiveTimelineIfPending();
+            this.activeTimeline = null;
+            this.resolutionRunId++;
+            this.isResolvingPhase = false;
+            this.inputLocked = false;
+            this.awaitingResolutionResults = false;
+            this.board.clearAllHighlights();
+            this.board.clearTargetTelegraph();
+            for (const char of this.characters.values()) {
               char.clearPlanningIntent();
             }
+
+            const { flushed, selection } = this.inputState.beginPlanningPhase();
+            this.hud.resetSelection();
+            this.hud.setCommitted(false);
+
+            if (flushed) {
+              this.hud.setAction(selection.action);
+              this.hud.setDirection(selection.direction);
+              this.showPlannedDirection();
+              this.updateTargetHighlight();
+              this.autoCommitAction();
+            } else {
+              this.updateTargetHighlight();
+            }
+
+            this.hud.logTicker(`--- Turn ${msg.turnNumber} Planning Started ---`);
+            break;
+          }
+          case 'resolution': {
+            this.isResolvingPhase = true;
+            this.inputLocked = true;
+            this.awaitingResolutionResults = true;
+            this.board.clearTargetTelegraph();
+            this.board.clearHighlight('player');
+            for (const [id, char] of this.characters.entries()) {
+              if (id === this.myPlayerId) {
+                char.hidePlanningTelegraph();
+              } else {
+                char.clearPlanningIntent();
+              }
+            }
+
+            const buffered = this.inputState.bufferedInput;
+            if (buffered) {
+              this.hud.setAction(buffered.action);
+              this.hud.setDirection(buffered.direction);
+              this.hud.setQueued(formatActionSummary(buffered.action, buffered.direction));
+            } else {
+              this.hud.resetSelection();
+              this.hud.setCommitted(false, 'RESOLVING — QUEUE NEXT');
+            }
+            break;
+          }
+          case 'round_over':
+          case 'waiting': {
+            this.finalizeActiveTimelineIfPending();
+            this.activeTimeline = null;
+            this.resolutionRunId++;
+            this.isResolvingPhase = false;
+            this.inputLocked = false;
+            this.awaitingResolutionResults = false;
+            this.inputState.resetAll();
+            this.board.clearHighlight('player');
+            this.board.clearTargetTelegraph();
+            this.hud.resetSelection();
+            this.hud.setCommitted(false);
+            break;
           }
         }
         break;
@@ -364,6 +502,7 @@ class GameApp {
   }
 
   private scheduleResolutionTimeline(results: RoundResolutionResult) {
+    this.awaitingResolutionResults = false;
     const runId = ++this.resolutionRunId;
     const startTime = performance.now();
     this.board.clearAllHighlights();
@@ -439,6 +578,7 @@ class GameApp {
           }
         }
         this.hud.updateCombatants(this.localCombatants, this.myPlayerId);
+        this.updateBufferedTargetHighlight();
 
         const winner = results.winnerId
           ? results.updatedCombatants[results.winnerId]
@@ -705,21 +845,22 @@ class GameApp {
           localTarget.health = 0;
           this.hud.updateCombatants(this.localCombatants, this.myPlayerId);
         }
+        if (ev.targetId === this.myPlayerId) {
+          this.inputState.clearBuffer();
+          this.board.clearHighlight('player');
+          this.board.clearTargetTelegraph();
+          this.hud.resetSelection();
+          this.hud.setCommitted(false, 'DEFEATED');
+        }
       });
     }
-  }
-
-  /** The selection as a choice: Step with no direction picked means Hold. */
-  private currentChoice(): ActionChoice {
-    if (this.selectedAction === 'step' && this.selectedDirection === undefined) return HOLD;
-    return { actionId: this.selectedAction, direction: this.selectedDirection };
   }
 
   /** The current choice run through the shared rules, so the telegraph matches the engine. */
   private plannedAction(): NormalizedAction | undefined {
     const myChar = this.myPlayerId ? this.characters.get(this.myPlayerId) : undefined;
     if (!myChar) return undefined;
-    return normalizeAction(myChar.combatant, this.currentChoice(), this.mapSize);
+    return normalizeAction(myChar.combatant, this.inputState.currentChoice, this.mapSize);
   }
 
   /** Lights the D-pad button for the direction the planned Action will use. */
@@ -764,17 +905,12 @@ class GameApp {
       windUp
     );
 
-    let color = 0x3b82f6;
-    if (actionId === 'strike_fast') color = 0xf59e0b;
-    else if (actionId === 'strike_heavy') color = 0xef4444;
-    else if (actionId === 'block') color = 0x06b6d4;
-
-    this.board.setHighlight(targetPos.x, targetPos.y, color, 'player');
+    this.board.setHighlight(targetPos.x, targetPos.y, this.actionHighlightColor(actionId), 'player');
     myChar.updateFacing(effectiveDir);
   }
 
   private autoCommitAction() {
-    if (!this.myPlayerId || !this.canAcceptPlanningInput()) return;
+    if (!this.myPlayerId || this.currentInputMode() !== 'planning') return;
     const planned = this.plannedAction();
     if (!planned) return;
     // A rejected choice is never sent; the previous Lock-In stands. Showing why is #33.
@@ -785,15 +921,11 @@ class GameApp {
     const { action } = planned;
     this.network.send({ type: 'lock_in', action: toQueuedAction(this.myPlayerId, action) });
 
-    let actionName = 'STEP';
-    if (action.actionId === 'strike_fast') actionName = 'FAST STRIKE';
-    else if (action.actionId === 'strike_heavy') actionName = 'HEAVY STRIKE';
-    else if (action.actionId === 'block') actionName = 'BLOCK';
-
-    this.hud.setCommitted(
-      true,
-      action.actionId === HOLD.actionId ? 'HOLD' : `${actionName} → ${action.direction}`
+    const summary = formatActionSummary(
+      action.actionId,
+      action.actionId === HOLD.actionId ? undefined : action.direction
     );
+    this.hud.setCommitted(true, summary);
   }
 
   private onMouseMove(event: MouseEvent) {
@@ -818,9 +950,6 @@ class GameApp {
       if (myChar && myChar.combatant.isAlive) {
         const dir = getDirectionTowards(myChar.combatant.position, { x: tx, y: ty });
         if (dir) {
-          if (this.canAcceptPlanningInput()) {
-            this.hud.setDirection(dir);
-          }
           this.handleDirectionInput(dir);
         }
       }
@@ -840,35 +969,22 @@ class GameApp {
     else if ((gp.axes[0] ?? 0) < -deadzone || gp.buttons[14]?.pressed) dir = 'W';
     else if ((gp.axes[0] ?? 0) > deadzone || gp.buttons[15]?.pressed) dir = 'E';
 
-    if (dir && dir !== this.selectedDirection) {
-      if (this.canAcceptPlanningInput()) {
-        this.hud.setDirection(dir);
-      }
+    const mode = this.currentInputMode();
+    if (dir && dir !== this.inputState.activeDirection(mode)) {
       this.handleDirectionInput(dir);
     }
 
     if (gp.buttons[2]?.pressed && !this.lastGamepadButtons[2]) {
-      if (this.canAcceptPlanningInput()) this.hud.setAction('strike_fast');
       this.handleActionInput('strike_fast');
     }
     if (gp.buttons[3]?.pressed && !this.lastGamepadButtons[3]) {
-      if (this.canAcceptPlanningInput()) this.hud.setAction('strike_heavy');
       this.handleActionInput('strike_heavy');
     }
     if (gp.buttons[1]?.pressed && !this.lastGamepadButtons[1]) {
-      if (this.canAcceptPlanningInput()) this.hud.setAction('block');
       this.handleActionInput('block');
     }
-    if (gp.buttons[0]?.pressed && !this.lastGamepadButtons[0] && this.canAcceptPlanningInput()) {
-      this.selectedDirection = undefined;
-      this.selectedAction = 'step';
-      this.hud.resetSelection();
-      this.hud.setCommitted(false);
-      this.board.clearHighlight('player');
-      this.board.clearTargetTelegraph();
-      const myChar = this.myPlayerId ? this.characters.get(this.myPlayerId) : undefined;
-      if (myChar) myChar.clearPlanningIntent();
-      this.network.send({ type: 'cancel_action' });
+    if (gp.buttons[0]?.pressed && !this.lastGamepadButtons[0]) {
+      this.handleCancelInput();
     }
 
     this.lastGamepadButtons = gp.buttons.map((b) => b.pressed);
@@ -909,7 +1025,9 @@ class GameApp {
 
       if (this.currentPhase === 'planning' && remaining <= 0 && !this.inputLocked) {
         this.inputLocked = true;
-        this.hud.setCommitted(false, 'LOCKED — RESOLVING...');
+        if (!this.inputState.bufferedInput) {
+          this.hud.setCommitted(false, 'LOCKED — QUEUE NEXT');
+        }
       }
     }
 

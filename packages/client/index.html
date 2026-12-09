@@ -283,6 +283,12 @@
         padding: 10px 24px;
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
       }
+      .turn-timer-card.resolution {
+        border-color: #ec4899;
+      }
+      .turn-timer-card.resolution .timer-display {
+        color: #f472b6;
+      }
       .turn-label {
         font-size: 11px;
         text-transform: uppercase;
@@ -518,6 +524,12 @@
         color: white;
         box-shadow: 0 0 16px rgba(16, 185, 129, 0.4);
       }
+      .committed-badge.queued {
+        background: #b45309;
+        border-color: #f59e0b;
+        color: #fef3c7;
+        box-shadow: 0 0 16px rgba(245, 158, 11, 0.4);
+      }
       /* Event ticker */
       #event-ticker {
         position: absolute;
@@ -600,7 +612,7 @@
         </div>
 
         <!-- Center: Turn & Phase Card -->
-        <div class="turn-timer-card">
+        <div class="turn-timer-card" id="turn-timer-card">
           <span class="turn-label" id="turn-display">Turn 1</span>
           <span class="timer-display" id="time-display">3</span>
           <span class="phase-tag" id="phase-display">PLANNING PHASE</span>
