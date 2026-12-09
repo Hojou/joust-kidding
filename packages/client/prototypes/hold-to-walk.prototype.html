@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE · Hold an arrow to keep walking</title>
+<style>
+  :root { --accent:#e8743b; --ink:#1d2330; --muted:#6b7385; --line:#e3e6ee; --bg:#f6f7fa; --calm:#8a93a6; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:1180px; margin:0 auto; padding:20px 24px 60px; }
+  .banner { background:#fff6dc; border:1px solid #f0dc9c; padding:6px 12px; border-radius:6px; font-size:12px; color:#6b5a1e; }
+  h1 { font-size:22px; margin:14px 0 4px; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  p.lede { margin:0 0 18px; color:var(--muted); max-width:860px; }
+  .layout { display:grid; grid-template-columns:480px 1fr; gap:20px; align-items:start; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; }
+  canvas { display:block; border-radius:8px; background:#eef0f5; }
+  .timer { height:10px; border-radius:5px; background:#e9ecf2; overflow:hidden; margin:10px 0 4px; }
+  .timer > div { height:100%; width:0; }
+  .phase-line { display:flex; justify-content:space-between; font-size:13px; }
+  .phase-name { font-weight:600; }
+  .keys { color:var(--muted); font-size:12px; margin-top:8px; }
+  kbd { display:inline-block; padding:0 5px; border:1px solid #cfd4de; border-bottom-width:2px; border-radius:4px; font:12px ui-monospace, monospace; background:#fafbfc; }
+  dl.state { display:grid; grid-template-columns:200px 1fr; margin:0; row-gap:4px; }
+  dl.state dt { color:var(--muted); }
+  dl.state dd { margin:0; font-weight:500; transition:background .6s; border-radius:3px; padding:0 4px; }
+  dl.state dd.changed { background:#ffe3d3; transition:none; }
+  .rule { margin-bottom:10px; }
+  .rule .q { font-weight:600; margin-bottom:2px; }
+  .rule label { display:block; cursor:pointer; }
+  .rule .tag { font-size:11px; color:var(--accent); margin-left:4px; }
+  .row { display:flex; gap:16px; flex-wrap:wrap; align-items:center; }
+  input[type=range] { width:140px; vertical-align:middle; }
+  button { font:inherit; padding:5px 10px; border:1px solid #cfd4de; border-radius:6px; background:#fff; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.4; cursor:default; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .tabs { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:10px; }
+  .tabs button.active { background:var(--ink); color:#fff; border-color:var(--ink); }
+  ol.steps { padding-left:22px; margin:8px 0 0; }
+  ol.steps li { margin:4px 0; }
+  ol.steps li.done button { background:#eef7ee; border-color:#b9dcb9; }
+  .log { font:12px ui-monospace, monospace; color:#3b4252; max-height:190px; overflow:auto; background:#fafbfc; border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  .log div:first-child { font-weight:700; }
+  .free { display:flex; flex-wrap:wrap; gap:6px; }
+  .muted { color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <div class="banner">PROTOTYPE, throwaway. Answers the ticket “How should holding a direction to keep walking feel?” (Hojou/joust-kidding #58). Not game code.</div>
+  <h1>Hold an arrow to keep walking</h1>
+  <p class="lede">
+    <b>The question:</b> If you keep holding an arrow key, should your Warrior keep Stepping that way every Combat Cycle?
+    If so, what carries into the next cycle (only the direction, or your whole Plan)? What does letting go do?
+    Does walking into the Map edge or into another fighter feel stuck? And how does this fit with setting next cycle's Plan during Resolution?
+    <br><b>How to use it:</b> click the board, then play with <kbd>←↑→↓</kbd> <kbd>Q</kbd> Fast Strike <kbd>W</kbd> Heavy Strike <kbd>E</kbd> Block <kbd>Space</kbd>/<kbd>Esc</kbd> Cancel.
+    Flip the rules on the right while you play, or run a walkthrough one step at a time.
+  </p>
+
+  <div class="layout">
+    <div>
+      <div class="card">
+        <canvas id="board" width="448" height="448" tabindex="0"></canvas>
+        <div class="timer"><div id="timerFill"></div></div>
+        <div class="phase-line"><span class="phase-name" id="phaseName"></span><span id="phaseHint" class="muted"></span></div>
+        <div class="keys">Blue is you, grey is another fighter (same Weight). The faint arrow is your Plan. Keyboard only works while the page has focus.</div>
+      </div>
+
+      <div class="card">
+        <h2>What just happened</h2>
+        <div class="log" id="log"></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>Right now</h2>
+        <dl class="state" id="state"></dl>
+      </div>
+
+      <div class="card">
+        <h2>Rules to compare</h2>
+        <div class="rule">
+          <div class="q">While you keep holding an arrow, the next Planning Phase starts with…</div>
+          <label><input type="radio" name="carry" value="nothing"> Hold. You must press again every cycle <span class="tag">today</span></label>
+          <label><input type="radio" name="carry" value="direction" checked> A Step in the held direction <span class="tag">proposal</span></label>
+          <label><input type="radio" name="carry" value="plan"> Your whole last Plan, pointed the held way (a Strike repeats)</label>
+        </div>
+        <div class="rule">
+          <div class="q">Letting go of the arrow…</div>
+          <label><input type="radio" name="release" value="keep" checked> never changes the current Plan; it only stops the walk next cycle <span class="tag">proposal</span></label>
+          <label><input type="radio" name="release" value="stop"> takes that Step back out of the Plan (so a quick tap does nothing)</label>
+        </div>
+        <div class="rule">
+          <div class="q">When a held walk is blocked (Map edge or a fighter)…</div>
+          <label><input type="radio" name="blocked" value="keep" checked> keeps trying every cycle (Hold at a wall, Bounce off a fighter) <span class="tag">proposal</span></label>
+          <label><input type="radio" name="blocked" value="stop"> stops walking until you press an arrow again</label>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <label>Planning <input type="range" id="planMs" min="800" max="3000" step="100" value="2000"> <span id="planMsOut"></span></label>
+          <label>Resolution <input type="range" id="resMs" min="500" max="1500" step="100" value="1000"> <span id="resMsOut"></span></label>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <label>Other fighter
+            <select id="dummyMode"><option value="stand">stands still</option><option value="pace">paces up and down</option><option value="none">isn't there</option></select>
+          </label>
+          <label><input type="checkbox" id="sound" checked> Sound</label>
+          <label><input type="checkbox" id="paused"> Stop the clock (advance by hand)</label>
+        </div>
+        <div class="free" style="margin-top:10px">
+          <button id="btnEndPlanning">Planning countdown runs out</button>
+          <button id="btnEndResolution">Resolution finishes</button>
+          <button id="btnReset">Start over</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Walkthroughs</h2>
+        <div class="muted" style="margin-bottom:8px">Each one stops the clock and sets up the board. Click the steps in order, then switch a rule above and run it again.</div>
+        <div class="tabs" id="tabs"></div>
+        <div id="scenario"></div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+/* ============================================================================
+ * The logic under test: a pure module, no DOM. reduce(state, action) -> state.
+ * Liftable into packages/client/src/inputState.ts once the rules are decided.
+ * ==========================================================================*/
+const HoldWalk = (() => {
+  const SIZE = 7;
+  const DIRS = {
+    N: { dx: 0, dy: -1, arrow: '↑' }, S: { dx: 0, dy: 1, arrow: '↓' },
+    E: { dx: 1, dy: 0, arrow: '→' }, W: { dx: -1, dy: 0, arrow: '←' },
+  };
+  const NAMES = { hold: 'Hold', step: 'Step', fast: 'Fast Strike', heavy: 'Heavy Strike', block: 'Block' };
+  const HOLD = { action: 'hold', dir: null, source: 'nothing pressed' };
+
+  const topHeld = (s) => (s.held.length ? s.held[s.held.length - 1] : null);
+  const onMap = (p) => p.x >= 0 && p.y >= 0 && p.x < SIZE && p.y < SIZE;
+  const add = (p, d) => ({ x: p.x + DIRS[d].dx, y: p.y + DIRS[d].dy });
+  const same = (a, b) => a && b && a.x === b.x && a.y === b.y;
+
+  function fmt(p) {
+    if (!p || p.action === 'hold') return 'Hold';
+    return `${NAMES[p.action]} ${DIRS[p.dir].arrow}`;
+  }
+
+  /** What the next Planning Phase will start with, if nothing else is pressed. */
+  function upcomingPlan(s) {
+    if (s.next) return { ...s.next, source: 'set during Resolution' };
+    const d = topHeld(s);
+    if (s.rules.carry === 'nothing' || !d) return { ...HOLD };
+    if (s.walkPaused) return { ...HOLD, source: `walk stopped, though ${DIRS[d].arrow} is held` };
+    if (s.rules.carry === 'plan' && s.lastPlan.action !== 'hold') {
+      return { action: s.lastPlan.action, dir: d, source: `holding ${DIRS[d].arrow}` };
+    }
+    return { action: 'step', dir: d, source: `holding ${DIRS[d].arrow}` };
+  }
+
+  function init(setup, rules) {
+    return {
+      phase: 'planning', cycle: 1,
+      me: { ...setup.me },
+      dummy: setup.dummy ? { ...setup.dummy } : null,
+      dummyHome: setup.dummy ? { ...setup.dummy } : null,
+      dummyMode: setup.dummyMode || 'stand', dummyDir: 'N',
+      held: [], walkPaused: false,
+      plan: { ...HOLD }, next: null, lastPlan: { ...HOLD },
+      rules: { ...rules },
+      lastResolution: null,
+      log: ['Cycle 1 · Planning starts. Plan: Hold.'],
+    };
+  }
+
+  function dummyAction(s) {
+    if (!s.dummy || s.dummyMode !== 'pace') return { action: 'hold', dir: null };
+    let d = s.dummyDir;
+    const t = add(s.dummy, d);
+    if (!onMap(t) || Math.abs(t.y - s.dummyHome.y) > 1) d = d === 'N' ? 'S' : 'N';
+    return { action: 'step', dir: d };
+  }
+
+  /** Both fighters' Steps resolve at once. Equal Weight, so contests bounce both. */
+  function resolveMoves(me, myAct, dummy, dAct) {
+    const r = {
+      me: { from: me, to: me, outcome: myAct.action === 'step' ? 'moved' : myAct.action },
+      dummy: dummy ? { from: dummy, to: dummy, outcome: dAct.action === 'step' ? 'moved' : 'hold' } : null,
+    };
+    const want = (who, pos, act) => {
+      if (act.action !== 'step') return null;
+      const t = add(pos, act.dir);
+      if (!onMap(t)) { r[who].outcome = 'wall'; return null; }
+      return t;
+    };
+    let tMe = want('me', me, myAct);
+    let tD = dummy ? want('dummy', dummy, dAct) : null;
+    if (tMe && tD && (same(tMe, tD) || (same(tMe, dummy) && same(tD, me)))) {
+      r.me.outcome = 'bounce'; r.dummy.outcome = 'bounce'; tMe = tD = null;
+    }
+    for (let i = 0; i < 2; i++) {
+      if (tMe && dummy && same(tMe, dummy) && !tD) { r.me.outcome = 'bounce'; tMe = null; }
+      if (tD && same(tD, me) && !tMe) { r.dummy.outcome = 'bounce'; tD = null; }
+    }
+    if (tMe) r.me.to = tMe;
+    if (tD) r.dummy.to = tD;
+    return r;
+  }
+
+  function reduce(s0, a) {
+    const s = structuredClone(s0);
+    const log = (m) => { s.log.unshift(m); s.log.length = Math.min(s.log.length, 40); };
+    const slot = s.phase === 'planning' ? 'plan' : 'next';
+    const slotName = s.phase === 'planning' ? 'Plan' : "Next cycle's Plan";
+
+    switch (a.type) {
+      case 'setRules':
+        s.rules = { ...s.rules, ...a.rules };
+        return s;
+
+      case 'pressDir': {
+        s.held = s.held.filter((d) => d !== a.dir).concat(a.dir);
+        s.walkPaused = false;
+        const cur = s[slot] ?? HOLD;
+        s[slot] = { action: cur.action === 'hold' ? 'step' : cur.action, dir: a.dir, source: `pressed ${DIRS[a.dir].arrow}` };
+        log(`Pressed ${DIRS[a.dir].arrow} · ${slotName}: ${fmt(s[slot])}`);
+        return s;
+      }
+
+      case 'releaseDir': {
+        if (!s.held.includes(a.dir)) return s0;
+        s.held = s.held.filter((d) => d !== a.dir);
+        if (s.rules.release === 'stop') {
+          const cur = s[slot];
+          if (cur && cur.action === 'step' && cur.dir === a.dir) {
+            const other = topHeld(s);
+            s[slot] = other ? { action: 'step', dir: other, source: `holding ${DIRS[other].arrow}` }
+                            : (slot === 'plan' ? { ...HOLD } : null);
+          }
+          log(`Let go of ${DIRS[a.dir].arrow} · ${slotName}: ${fmt(s[slot])}`);
+        } else {
+          log(`Let go of ${DIRS[a.dir].arrow} · ${slotName} unchanged`);
+        }
+        return s;
+      }
+
+      case 'pressAction': {
+        const cur = s[slot];
+        if (cur && cur.action === a.action) {
+          s[slot] = cur.dir ? { action: 'step', dir: cur.dir, source: 'same key again' } : { ...HOLD };
+        } else {
+          const dir = (cur && cur.dir) || topHeld(s) || s.me.facing;
+          s[slot] = { action: a.action, dir, source: `pressed ${NAMES[a.action]}` };
+        }
+        log(`Pressed ${NAMES[a.action]} · ${slotName}: ${fmt(s[slot])}`);
+        return s;
+      }
+
+      case 'cancel': {
+        if (slot === 'plan') s.plan = { ...HOLD, source: 'Cancel' }; else s.next = null;
+        s.walkPaused = true;
+        log(`Cancel · ${slotName}: Hold. Walking stops until you press an arrow.`);
+        return s;
+      }
+
+      case 'endPlanning': {
+        if (s.phase !== 'planning') return s0;
+        const myAct = s.plan;
+        const dAct = dummyAction(s);
+        if (dAct.action === 'step') s.dummyDir = dAct.dir;
+        const r = resolveMoves(s.me, myAct, s.dummy, dAct);
+        s.me = { ...r.me.to, facing: myAct.dir || s.me.facing };
+        if (s.dummy) s.dummy = { ...r.dummy.to };
+        let note = '';
+        if (myAct.action === 'fast' || myAct.action === 'heavy') {
+          const t = add(r.me.from, myAct.dir);
+          note = s.dummy && same(t, s.dummy) ? ' (hits the fighter)' : ' (whiffs at an empty tile)';
+        }
+        const blocked = r.me.outcome === 'wall' || r.me.outcome === 'bounce';
+        if (blocked && s.rules.blocked === 'stop' && s.held.includes(myAct.dir)) s.walkPaused = true;
+        s.lastResolution = { cycle: s.cycle, plan: myAct, me: r.me, dummy: r.dummy };
+        s.lastPlan = myAct;
+        s.phase = 'resolution';
+        s.next = null;
+        const outcomeText = { moved: 'moves', wall: 'hits the Map edge, Holds', bounce: 'Bounces' }[r.me.outcome] || '';
+        log(`Cycle ${s.cycle} · Resolution: ${fmt(myAct)}${outcomeText ? ' · ' + outcomeText : ''}${note}` +
+            (blocked && s.walkPaused ? ' · walk stops' : ''));
+        return s;
+      }
+
+      case 'endResolution': {
+        if (s.phase !== 'resolution') return s0;
+        s.plan = upcomingPlan(s);
+        s.next = null;
+        s.phase = 'planning';
+        s.cycle += 1;
+        log(`Cycle ${s.cycle} · Planning starts. Plan: ${fmt(s.plan)} (${s.plan.source})`);
+        return s;
+      }
+    }
+    return s0;
+  }
+
+  return { init, reduce, upcomingPlan, fmt, topHeld, DIRS, NAMES, SIZE };
+})();
+
+/* ============================================================================
+ * Throwaway page shell below.
+ * ==========================================================================*/
+const $ = (id) => document.getElementById(id);
+const TILE = 64;
+const DEFAULT_SETUP = { me: { x: 1, y: 5, facing: 'N' }, dummy: { x: 4, y: 2 } };
+
+let S;
+let setup = DEFAULT_SETUP;
+let phaseStart = performance.now();
+let flashUntil = 0;
+let audio = null;
+
+function rulesFromForm() {
+  const pick = (n) => document.querySelector(`input[name=${n}]:checked`).value;
+  return { carry: pick('carry'), release: pick('release'), blocked: pick('blocked') };
+}
+function phaseMs() { return S.phase === 'planning' ? +$('planMs').value : +$('resMs').value; }
+
+function reset(newSetup = setup) {
+  setup = newSetup;
+  const mode = $('dummyMode').value;
+  const st = { ...setup, dummyMode: mode, dummy: mode === 'none' ? null : setup.dummy || DEFAULT_SETUP.dummy };
+  S = HoldWalk.init(st, rulesFromForm());
+  phaseStart = performance.now();
+  flashUntil = phaseStart + 300;
+  renderState(true);
+}
+
+function dispatch(action) {
+  const before = S;
+  S = HoldWalk.reduce(S, action);
+  if (S === before) return;
+  if (S.phase !== before.phase) {
+    phaseStart = performance.now();
+    if (S.phase === 'planning') { flashUntil = phaseStart + 300; beep(880, 0.07, 0.12); }
+    else if (S.lastResolution && ['wall', 'bounce'].includes(S.lastResolution.me.outcome)) setTimeout(() => beep(140, 0.09, 0.18), 180);
+  } else if (['pressDir', 'pressAction', 'cancel'].includes(action.type)) {
+    beep(S.phase === 'planning' ? 520 : 400, 0.03, 0.05);
+  }
+  renderState();
+}
+
+function beep(freq, dur, vol) {
+  if (!$('sound').checked) return;
+  try {
+    audio = audio || new AudioContext();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; o.type = 'triangle';
+    g.gain.setValueAtTime(vol, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + dur);
+    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + dur);
+  } catch { /* no audio, fine */ }
+}
+
+/* ---- state panel ---- */
+let lastShown = {};
+function renderState(force) {
+  const H = HoldWalk;
+  const up = H.upcomingPlan(S);
+  const fields = [
+    ['Cycle', `${S.cycle}`],
+    ['Phase', S.phase === 'planning' ? 'Planning (your move)' : 'Resolution (watch)'],
+    ['Arrows held', S.held.length ? S.held.slice().reverse().map((d) => H.DIRS[d].arrow).join(' then ') + (S.held.length > 1 ? ' (latest wins)' : '') : 'none'],
+    ['This cycle’s Plan', S.phase === 'planning' ? `${H.fmt(S.plan)}  ·  from: ${S.plan.source}` : `${H.fmt(S.lastPlan)} (resolving)`],
+    ['Next cycle’s Plan, set now', S.phase === 'resolution' ? (S.next ? H.fmt(S.next) : 'none') : 'only during Resolution'],
+    ['Next Planning will start with', S.phase === 'resolution' ? `${H.fmt(up)}  ·  from: ${up.source}` : 'see after Resolution'],
+    ['Walk stopped?', S.walkPaused ? 'yes, until you press an arrow' : 'no'],
+    ['Facing', H.DIRS[S.me.facing].arrow],
+  ];
+  $('state').innerHTML = fields.map(([k, v]) =>
+    `<dt>${k}</dt><dd class="${!force && lastShown[k] !== undefined && lastShown[k] !== v ? 'changed' : ''}">${v}</dd>`).join('');
+  requestAnimationFrame(() => document.querySelectorAll('dd.changed').forEach((el) => el.classList.remove('changed')));
+  lastShown = Object.fromEntries(fields);
+  $('log').innerHTML = S.log.map((l) => `<div>${l}</div>`).join('');
+}
+
+/* ---- board ---- */
+const ctx = $('board').getContext('2d');
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = (t) => 1 - (1 - t) * (1 - t);
+
+function animatedPos(part, t) {
+  if (!part) return null;
+  const { from, to, outcome } = part;
+  const dir = S.lastResolution.plan.dir;
+  if (outcome === 'moved') { const k = ease(Math.min(1, t / 0.45)); return { x: lerp(from.x, to.x, k), y: lerp(from.y, to.y, k) }; }
+  if (outcome === 'bounce' || outcome === 'wall') {
+    const reach = outcome === 'bounce' ? 0.35 : 0.15;
+    const k = t < 0.2 ? ease(t / 0.2) : Math.max(0, 1 - (t - 0.2) / 0.25);
+    const d = part === S.lastResolution.me ? dir : S.dummyDir;
+    return { x: from.x + HoldWalk.DIRS[d].dx * reach * k, y: from.y + HoldWalk.DIRS[d].dy * reach * k };
+  }
+  return { ...from };
+}
+
+function draw(now) {
+  const W = 448;
+  ctx.clearRect(0, 0, W, W);
+  for (let y = 0; y < 7; y++) for (let x = 0; x < 7; x++) {
+    ctx.fillStyle = (x + y) % 2 ? '#e7eaf1' : '#f1f3f8';
+    ctx.fillRect(x * TILE, y * TILE, TILE, TILE);
+  }
+  ctx.fillStyle = '#9aa3b5'; ctx.font = '11px system-ui'; ctx.fillText('N', W / 2 - 3, 11);
+
+  const elapsed = (now - phaseStart) / 1000;
+  const resolving = S.phase === 'resolution' && S.lastResolution;
+  let mePos = S.me, dPos = S.dummy;
+  if (resolving) { mePos = animatedPos(S.lastResolution.me, elapsed); dPos = animatedPos(S.lastResolution.dummy, elapsed); }
+
+  const center = (p) => [p.x * TILE + TILE / 2, p.y * TILE + TILE / 2];
+
+  // Plan ghost during Planning, quiet "next" ghost during Resolution
+  const ghost = S.phase === 'planning' ? S.plan : HoldWalk.upcomingPlan(S);
+  const ghostFrom = S.phase === 'planning' ? S.me : (S.lastResolution ? S.lastResolution.me.to : S.me);
+  if (ghost && ghost.action !== 'hold') {
+    const [cx, cy] = center(ghostFrom);
+    const d = HoldWalk.DIRS[ghost.dir];
+    const alpha = S.phase === 'planning' ? 0.55 : 0.2;
+    const col = ghost.action === 'step' ? `rgba(40,110,220,${alpha})` : ghost.action === 'block' ? `rgba(60,160,90,${alpha})` : `rgba(220,70,50,${alpha})`;
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 6;
+    const ex = cx + d.dx * TILE * 0.85, ey = cy + d.dy * TILE * 0.85;
+    ctx.beginPath(); ctx.moveTo(cx + d.dx * 20, cy + d.dy * 20); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(ex + d.dx * 10, ey + d.dy * 10);
+    ctx.lineTo(ex - d.dy * 9, ey + d.dx * 9);
+    ctx.lineTo(ex + d.dy * 9, ey - d.dx * 9);
+    ctx.fill();
+    if (ghost.action !== 'step') {
+      ctx.font = 'bold 11px system-ui';
+      ctx.fillText(HoldWalk.NAMES[ghost.action].toUpperCase(), ex - 30 + d.dx * 6, ey - 14);
+    }
+  }
+
+  // wall flash
+  if (resolving && S.lastResolution.me.outcome === 'wall' && elapsed < 0.6) {
+    const p = S.lastResolution.me.from, d = HoldWalk.DIRS[S.lastResolution.plan.dir];
+    ctx.strokeStyle = `rgba(210,60,40,${1 - elapsed / 0.6})`; ctx.lineWidth = 5;
+    const [cx, cy] = center(p);
+    const ex = cx + d.dx * TILE / 2, ey = cy + d.dy * TILE / 2;
+    ctx.beginPath(); ctx.moveTo(ex - d.dy * 28, ey - d.dx * 28); ctx.lineTo(ex + d.dy * 28, ey + d.dx * 28); ctx.stroke();
+  }
+  // strike swipe
+  if (resolving && ['fast', 'heavy'].includes(S.lastResolution.plan.action) && elapsed > 0.1 && elapsed < 0.5) {
+    const t = HoldWalk.DIRS[S.lastResolution.plan.dir];
+    const [cx, cy] = center(S.lastResolution.me.from);
+    ctx.fillStyle = 'rgba(220,70,50,.35)';
+    ctx.fillRect(cx + t.dx * TILE - TILE / 2, cy + t.dy * TILE - TILE / 2, TILE, TILE);
+  }
+
+  if (dPos) {
+    const [x, y] = center(dPos);
+    ctx.fillStyle = '#8b93a3'; ctx.beginPath(); ctx.arc(x, y, 20, 0, Math.PI * 2); ctx.fill();
+  }
+  {
+    const [x, y] = center(mePos);
+    ctx.fillStyle = '#2f6fdc'; ctx.beginPath(); ctx.arc(x, y, 22, 0, Math.PI * 2); ctx.fill();
+    const f = HoldWalk.DIRS[S.me.facing];
+    ctx.fillStyle = '#fff'; ctx.beginPath();
+    ctx.moveTo(x + f.dx * 18, y + f.dy * 18);
+    ctx.lineTo(x - f.dy * 8 + f.dx * 6, y + f.dx * 8 + f.dy * 6);
+    ctx.lineTo(x + f.dy * 8 + f.dx * 6, y - f.dx * 8 + f.dy * 6);
+    ctx.fill();
+  }
+  if (resolving && ['wall', 'bounce'].includes(S.lastResolution.me.outcome) && elapsed < 0.7) {
+    const [x, y] = center(S.lastResolution.me.from);
+    ctx.fillStyle = '#c0392b'; ctx.font = 'bold 13px system-ui';
+    ctx.fillText(S.lastResolution.me.outcome === 'wall' ? 'EDGE' : 'BOUNCE', x - 24, y - 30);
+  }
+
+  // Planning start flash
+  if (now < flashUntil) {
+    ctx.fillStyle = `rgba(232,116,59,${0.25 * (flashUntil - now) / 300})`;
+    ctx.fillRect(0, 0, W, W);
+  }
+}
+
+/* ---- clock ---- */
+function tick(now) {
+  const dur = phaseMs();
+  const elapsed = now - phaseStart;
+  if (!$('paused').checked && elapsed >= dur) {
+    dispatch({ type: S.phase === 'planning' ? 'endPlanning' : 'endResolution' });
+  }
+  const frac = $('paused').checked ? 0 : Math.max(0, 1 - (now - phaseStart) / phaseMs());
+  const fill = $('timerFill');
+  fill.style.width = `${frac * 100}%`;
+  if (S.phase === 'planning') {
+    fill.style.background = frac < 0.35 ? '#d9442b' : 'var(--accent)';
+    $('phaseName').textContent = 'PLANNING · your move';
+    $('phaseName').style.color = 'var(--accent)';
+    $('phaseHint').textContent = $('paused').checked ? 'clock stopped' : `${(frac * phaseMs() / 1000).toFixed(1)}s`;
+  } else {
+    fill.style.background = 'var(--calm)';
+    $('phaseName').textContent = 'Resolution';
+    $('phaseName').style.color = 'var(--calm)';
+    $('phaseHint').textContent = `next: ${HoldWalk.fmt(HoldWalk.upcomingPlan(S))}`;
+  }
+  draw(now);
+  requestAnimationFrame(tick);
+}
+
+/* ---- input ---- */
+const KEY_DIR = { ArrowUp: 'N', ArrowDown: 'S', ArrowLeft: 'W', ArrowRight: 'E' };
+const KEY_ACTION = { q: 'fast', w: 'heavy', e: 'block' };
+window.addEventListener('keydown', (e) => {
+  if (KEY_DIR[e.key]) { e.preventDefault(); if (!e.repeat) dispatch({ type: 'pressDir', dir: KEY_DIR[e.key] }); return; }
+  const k = e.key.toLowerCase();
+  if (KEY_ACTION[k] && !e.repeat) { dispatch({ type: 'pressAction', action: KEY_ACTION[k] }); return; }
+  if ((e.key === ' ' || e.key === 'Escape') && !e.repeat) { e.preventDefault(); dispatch({ type: 'cancel' }); }
+});
+window.addEventListener('keyup', (e) => { if (KEY_DIR[e.key]) dispatch({ type: 'releaseDir', dir: KEY_DIR[e.key] }); });
+window.addEventListener('blur', () => S.held.slice().forEach((d) => dispatch({ type: 'releaseDir', dir: d })));
+
+document.querySelectorAll('input[type=radio]').forEach((r) =>
+  r.addEventListener('change', () => { dispatch({ type: 'setRules', rules: rulesFromForm() }); renderState(true); }));
+const showMs = () => { $('planMsOut').textContent = `${(+$('planMs').value / 1000).toFixed(1)}s`; $('resMsOut').textContent = `${(+$('resMs').value / 1000).toFixed(1)}s`; };
+$('planMs').addEventListener('input', showMs);
+$('resMs').addEventListener('input', showMs);
+$('dummyMode').addEventListener('change', () => reset());
+$('paused').addEventListener('change', () => { phaseStart = performance.now(); });
+$('btnEndPlanning').onclick = () => { dispatch({ type: 'endPlanning' }); $('board').focus(); };
+$('btnEndResolution').onclick = () => { dispatch({ type: 'endResolution' }); $('board').focus(); };
+$('btnReset').onclick = () => { reset(DEFAULT_SETUP); $('board').focus(); };
+
+/* ---- walkthroughs ---- */
+const P = (dir) => ({ type: 'pressDir', dir }), R = (dir) => ({ type: 'releaseDir', dir });
+const A = (action) => ({ type: 'pressAction', action });
+const EP = { type: 'endPlanning' }, ER = { type: 'endResolution' }, C = { type: 'cancel' };
+
+function stepLabel(a) {
+  const H = HoldWalk;
+  switch (a.type) {
+    case 'pressDir': return `Press and keep holding ${H.DIRS[a.dir].arrow}`;
+    case 'releaseDir': return `Let go of ${H.DIRS[a.dir].arrow}`;
+    case 'pressAction': return `Press ${{ fast: 'Q', heavy: 'W', block: 'E' }[a.action]} (${H.NAMES[a.action]})`;
+    case 'cancel': return 'Press Space (Cancel)';
+    case 'endPlanning': return 'Planning countdown runs out';
+    case 'endResolution': return 'Resolution finishes';
+  }
+}
+
+const SCENARIOS = [
+  { name: 'Walk across', setup: { me: { x: 0, y: 3, facing: 'E' } }, dummy: 'none',
+    text: 'Hold → and let the cycles run. Watch: each new Planning Phase already holds “Step →” without you pressing anything. Letting go mid-Planning keeps that cycle’s Step; the walk ends the cycle after.',
+    steps: [P('E'), EP, ER, EP, ER, R('E'), EP, ER] },
+  { name: 'A quick tap', setup: { me: { x: 2, y: 3, facing: 'E' } }, dummy: 'none',
+    text: 'Tap → (press and let go at once). Watch: you still Step once. Switch “Letting go…” to the second option and run it again: the tap now does nothing, which is why the proposal keeps the Plan.',
+    steps: [P('E'), R('E'), EP, ER] },
+  { name: 'Strike mid-walk', setup: { me: { x: 1, y: 3, facing: 'E' } }, dummy: 'none',
+    text: 'Walk →, then press Q once while still holding →. Watch the cycle after the strike: with “A Step in the held direction” you walk on; with “Your whole last Plan” you strike again and stand still.',
+    steps: [P('E'), EP, ER, A('fast'), EP, ER, EP, ER] },
+  { name: 'Into the edge', setup: { me: { x: 4, y: 3, facing: 'E' } }, dummy: 'none',
+    text: 'Keep holding → into the east edge. Watch: once you’re at the edge, every cycle is a Hold with an EDGE bump. Stuck, or fine? Compare with “stops walking until you press an arrow again”.',
+    steps: [P('E'), EP, ER, EP, ER, EP, ER, EP, ER] },
+  { name: 'Into a fighter', setup: { me: { x: 1, y: 3, facing: 'E' }, dummy: { x: 4, y: 3 } }, dummy: 'stand',
+    text: 'Keep holding → toward a fighter who stands still. Watch: you Bounce off it every cycle. Does that read as “I’m pushing” or as “my controls are stuck”?',
+    steps: [P('E'), EP, ER, EP, ER, EP, ER, EP, ER] },
+  { name: 'Turn during Resolution', setup: { me: { x: 1, y: 5, facing: 'E' } }, dummy: 'none',
+    text: 'Hold → and, during Resolution, tap ↑ while still holding →. Watch: the ↑ you set during Resolution wins the next cycle. After that, → is still held, so you walk east again.',
+    steps: [P('E'), EP, P('N'), R('N'), ER, EP, ER, EP, ER] },
+  { name: 'Cancel while holding', setup: { me: { x: 1, y: 3, facing: 'E' } }, dummy: 'none',
+    text: 'Walk →, then press Space while still holding →. Watch: this cycle Holds, and the next one does too even though → is still down. Pressing an arrow again starts walking. Is that what Cancel should mean?',
+    steps: [P('E'), EP, ER, C, EP, ER, EP] },
+];
+
+let activeTab = 0, stepIdx = 0;
+function renderTabs() {
+  $('tabs').innerHTML = SCENARIOS.map((s, i) => `<button class="${i === activeTab ? 'active' : ''}" data-i="${i}">${s.name}</button>`).join('');
+  $('tabs').querySelectorAll('button').forEach((b) => (b.onclick = () => startScenario(+b.dataset.i)));
+  const sc = SCENARIOS[activeTab];
+  $('scenario').innerHTML = `<p style="margin:0 0 6px">${sc.text}</p>
+    <button class="primary" id="restartSc">Set up / restart</button>
+    <ol class="steps">${sc.steps.map((a, i) => `<li class="${i < stepIdx ? 'done' : ''}"><button data-i="${i}" ${i !== stepIdx ? 'disabled' : ''}>${stepLabel(a)}</button></li>`).join('')}</ol>
+    ${stepIdx >= sc.steps.length ? '<p class="muted">Done. Switch a rule above and press “Set up / restart” to compare.</p>' : ''}`;
+  $('restartSc').onclick = () => startScenario(activeTab);
+  $('scenario').querySelectorAll('ol button').forEach((b) => (b.onclick = () => {
+    dispatch(sc.steps[stepIdx]); stepIdx++; renderTabs();
+  }));
+}
+function startScenario(i) {
+  activeTab = i; stepIdx = 0;
+  const sc = SCENARIOS[i];
+  $('paused').checked = true;
+  $('dummyMode').value = sc.dummy;
+  reset({ me: sc.setup.me, dummy: sc.setup.dummy });
+  renderTabs();
+}
+
+showMs();
+reset();
+renderTabs();
+$('board').focus();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
