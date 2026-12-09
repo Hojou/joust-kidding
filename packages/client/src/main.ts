@@ -1,32 +1,18 @@
 import {
-  ACTIONS,
   Combatant,
   Direction,
-  getDirectionTowards,
-  HOLD,
   MapSize,
-  NormalizedAction,
-  normalizeAction,
   PhaseType,
   ResolutionEvent,
   RoundResolutionResult,
   ServerMessage,
   TIMING_PRESETS,
   TimingConfig,
-  toQueuedAction,
 } from '@game/shared';
 import * as THREE from 'three';
 import { AudioCues } from './audio.js';
-import {
-  BufferedInput,
-  choiceFromSelection,
-  formatActionSummary,
-  getInputMode,
-  InputMode,
-  InputResult,
-  PlanningInputState,
-} from './inputState.js';
 import { NetworkManager } from './network.js';
+import { PlanIntent, PlanMachine, PlanView } from './planMachine.js';
 import { BoardRenderer } from './renderer/board.js';
 import { CharacterMesh } from './renderer/character.js';
 import { EffectsManager } from './renderer/effects.js';
@@ -60,10 +46,15 @@ class GameApp {
   private localCombatants: Record<string, Combatant> = {};
   private myPlayerId: string | null = null;
 
-  private inputState = new PlanningInputState();
+  private plan = new PlanMachine(() => ({
+    self: this.myPlayerId ? this.localCombatants[this.myPlayerId] : undefined,
+    mapSize: this.mapSize,
+    outcomeShown:
+      !this.awaitingResolutionResults &&
+      (this.activeTimeline === null || this.activeTimeline.finished),
+  }));
   private mapSize: MapSize = { width: 7, height: 7 };
   private isResolvingPhase = false;
-  private inputLocked = false;
   private awaitingResolutionResults = false;
   private currentPhase: PhaseType = 'waiting';
   private combatantCount = 1;
@@ -89,19 +80,12 @@ class GameApp {
     this.effects = new EffectsManager(this.scene.scene);
 
     this.hud = new HudManager({
-      onActionSelect: (actionId) => this.handleActionInput(actionId),
-      onDirectionSelect: (dir) => this.handleDirectionInput(dir),
-      onCancel: () => this.handleCancelInput(),
-      onKeyDown: (key) =>
-        this.applyInputResult(this.inputState.pressKey(key, this.currentInputMode())),
-      onKeyUp: (key) => {
-        this.inputState.releaseKey(key);
-        this.refreshQueuedPreview();
-      },
-      onKeysReleased: () => {
-        this.inputState.releaseAllKeys();
-        this.refreshQueuedPreview();
-      },
+      onActionSelect: (actionId) => this.applyPlan({ kind: 'action', actionId }),
+      onDirectionSelect: (direction) => this.applyPlan({ kind: 'direction', direction }),
+      onCancel: () => this.applyPlan({ kind: 'cancel' }),
+      onKeyDown: (key) => this.applyPlan({ kind: 'key_down', key }),
+      onKeyUp: (key) => this.applyPlan({ kind: 'key_up', key }),
+      onKeysReleased: () => this.applyPlan({ kind: 'keys_released' }),
       onAddBot: (isDummy?: boolean) => {
         this.network.send({ type: 'add_bot', isDummy: isDummy ?? false });
       },
@@ -109,16 +93,13 @@ class GameApp {
         this.activeTimeline = null;
         this.resolutionRunId++;
         this.isResolvingPhase = false;
-        this.inputLocked = false;
         this.awaitingResolutionResults = false;
-        this.inputState.resetAll();
         this.board.clearAllHighlights();
         this.board.clearTargetTelegraph();
         for (const char of this.characters.values()) {
           char.clearPlanningIntent();
         }
-        this.hud.resetSelection();
-        this.hud.setCommitted(false);
+        this.applyPlan({ kind: 'reset' });
         this.network.send({ type: 'start_round' });
       },
       onTogglePace: () => {
@@ -139,20 +120,6 @@ class GameApp {
     this.animate();
   }
 
-  private currentInputMode(): InputMode {
-    if (!this.myPlayerId) return 'disabled';
-    const isAlive = this.localCombatants[this.myPlayerId]?.isAlive ?? false;
-    return getInputMode(this.currentPhase, this.inputLocked, isAlive);
-  }
-
-  private canPreviewBufferedAction(): boolean {
-    return (
-      this.isResolvingPhase &&
-      !this.awaitingResolutionResults &&
-      (this.activeTimeline === null || this.activeTimeline.finished)
-    );
-  }
-
   private finalizeActiveTimelineIfPending(): void {
     if (this.activeTimeline && !this.activeTimeline.finished) {
       this.activeTimeline.finished = true;
@@ -167,135 +134,43 @@ class GameApp {
     return 0x3b82f6;
   }
 
-  private applyBufferedFeedback(buffer: BufferedInput): void {
-    this.hud.setAction(buffer.action);
-    this.hud.setDirection(buffer.direction);
-    this.hud.setQueued(formatActionSummary(buffer.action, buffer.direction));
-    this.updateBufferedTargetHighlight();
+  /** Sends what an intent produced and shows the Plan. */
+  private applyPlan(intent: PlanIntent) {
+    const { send, view } = this.plan.handle(intent);
+    for (const msg of send) this.network.send(msg);
+    this.renderPlan(view);
   }
 
-  private updateBufferedTargetHighlight(): void {
-    if (!this.myPlayerId || !this.canPreviewBufferedAction()) return;
+  /** Draws the Plan on the HUD, the Map and the local combatant. */
+  private renderPlan(view: PlanView = this.plan.view) {
+    this.hud.setAction(view.action);
+    this.hud.setDirection(view.direction);
+    switch (view.status.kind) {
+      case 'set':
+        this.hud.setCommitted(true, view.status.summary);
+        break;
+      case 'next':
+        this.hud.setQueued(view.status.summary);
+        break;
+      case 'note':
+        this.hud.setCommitted(false, view.status.text);
+        break;
+    }
 
-    const buffered = this.inputState.nextInput;
-    const myChar = this.characters.get(this.myPlayerId);
-    if (!buffered || !myChar || !myChar.combatant.isAlive) {
+    const myChar = this.myPlayerId ? this.characters.get(this.myPlayerId) : undefined;
+    const telegraph = view.telegraph;
+    if (!telegraph) {
       this.board.clearHighlight('player');
       this.board.clearTargetTelegraph();
+      if (view.mode === 'planning') myChar?.clearPlanningIntent();
       return;
     }
 
-    const planned = normalizeAction(
-      myChar.combatant,
-      choiceFromSelection(buffered.action, buffered.direction),
-      this.mapSize
-    );
-    if (!planned.accepted) {
-      this.board.clearHighlight('player');
-      this.board.clearTargetTelegraph();
-      this.hud.setCommitted(
-        false,
-        `CANNOT ${formatActionSummary(buffered.action, buffered.direction)}`
-      );
-      return;
-    }
-
-    const { actionId, direction: effectiveDir, target: targetPos } = planned.action;
-    if (actionId !== HOLD.actionId && buffered.direction === undefined) {
-      this.hud.setDirection(effectiveDir);
-    }
-    this.hud.setQueued(
-      formatActionSummary(actionId, actionId === HOLD.actionId ? undefined : effectiveDir)
-    );
-
-    const actionDef = ACTIONS[actionId];
-    if (!actionDef || actionId === HOLD.actionId) {
-      this.board.clearHighlight('player');
-      this.board.clearTargetTelegraph();
-      return;
-    }
-
-    // Draw only the board projection so post-resolution facing and combat badges stay intact.
-    this.board.setTargetTelegraph(
-      myChar.combatant.position.x,
-      myChar.combatant.position.y,
-      targetPos.x,
-      targetPos.y,
-      actionId,
-      effectiveDir,
-      actionDef.windUpTime,
-      true
-    );
-    this.board.setHighlight(targetPos.x, targetPos.y, this.actionHighlightColor(actionId), 'player');
-  }
-
-  private handleActionInput(actionId: string) {
-    this.applyInputResult(this.inputState.selectAction(actionId, this.currentInputMode()));
-  }
-
-  private handleDirectionInput(dir: Direction | undefined) {
-    this.applyInputResult(this.inputState.selectDirection(dir, this.currentInputMode()));
-  }
-
-  private applyInputResult(result: InputResult) {
-    switch (result.kind) {
-      case 'ignored':
-        return;
-      case 'planning':
-        this.hud.setAction(result.selection.action);
-        this.hud.setDirection(result.selection.direction);
-        this.showPlannedDirection();
-        this.updateTargetHighlight();
-        this.autoCommitAction();
-        return;
-      case 'buffered':
-        this.applyBufferedFeedback(result.buffer);
-        return;
-    }
-  }
-
-  /** While queuing the next cycle, shows what it will start with: a queued Plan or the held keys. */
-  private refreshQueuedPreview() {
-    if (this.currentInputMode() !== 'buffering') return;
-    const next = this.inputState.nextInput;
-    if (next) {
-      this.applyBufferedFeedback(next);
-      return;
-    }
-    this.board.clearHighlight('player');
-    this.board.clearTargetTelegraph();
-    this.hud.resetSelection();
-    this.hud.setCommitted(
-      false,
-      this.isResolvingPhase ? 'RESOLVING — QUEUE NEXT' : 'LOCKED — QUEUE NEXT'
-    );
-  }
-
-  private handleCancelInput() {
-    const result = this.inputState.cancel(this.currentInputMode());
-    switch (result.kind) {
-      case 'ignored':
-        return;
-      case 'cancelled_planning': {
-        this.board.clearHighlight('player');
-        this.board.clearTargetTelegraph();
-        const myChar = this.myPlayerId ? this.characters.get(this.myPlayerId) : undefined;
-        if (myChar) myChar.clearPlanningIntent();
-        this.hud.resetSelection();
-        this.hud.setCommitted(false);
-        this.network.send({ type: 'cancel_action' });
-        return;
-      }
-      case 'cancelled_buffer':
-        this.board.clearHighlight('player');
-        this.board.clearTargetTelegraph();
-        this.hud.resetSelection();
-        this.hud.setCommitted(
-          false,
-          this.isResolvingPhase ? 'RESOLVING — QUEUE NEXT' : 'LOCKED — QUEUE NEXT'
-        );
-        return;
-    }
+    const { actionId, direction, from, target, windUp, next } = telegraph;
+    // A preview of the next Plan draws on the Map only, so the outcome's Facing and badges stay.
+    if (!next) myChar?.setPlanningIntent(actionId, direction, windUp);
+    this.board.setTargetTelegraph(from.x, from.y, target.x, target.y, actionId, direction, windUp, next);
+    this.board.setHighlight(target.x, target.y, this.actionHighlightColor(actionId), 'player');
   }
 
   private handleServerMessage(msg: ServerMessage) {
@@ -312,10 +187,8 @@ class GameApp {
 
         if (msg.state.phase === 'round_over' || msg.state.phase === 'waiting') {
           this.awaitingResolutionResults = false;
-          this.inputState.clearBuffer();
-          this.board.clearHighlight('player');
-          this.board.clearTargetTelegraph();
         }
+        this.plan.handle({ kind: 'state_sync', phase: msg.state.phase });
 
         if (this.isResolvingPhase && this.activeTimeline && !this.activeTimeline.finished) {
           for (const [id, c] of Object.entries(msg.state.combatants)) {
@@ -337,9 +210,6 @@ class GameApp {
           this.combatantCount
         );
         this.hud.updateCombatants(this.localCombatants, this.myPlayerId);
-        if (this.canPreviewBufferedAction()) {
-          this.updateBufferedTargetHighlight();
-        }
 
         if (!this.isResolvingPhase && msg.state.phase === 'planning') {
           const now = performance.now();
@@ -383,34 +253,19 @@ class GameApp {
             this.activeTimeline = null;
             this.resolutionRunId++;
             this.isResolvingPhase = false;
-            this.inputLocked = false;
             this.awaitingResolutionResults = false;
             this.board.clearAllHighlights();
             this.board.clearTargetTelegraph();
             for (const char of this.characters.values()) {
               char.clearPlanningIntent();
             }
-
-            const { flushed, selection } = this.inputState.beginPlanningPhase();
-            this.hud.resetSelection();
-            this.hud.setCommitted(false);
-
-            if (flushed) {
-              this.hud.setAction(selection.action);
-              this.hud.setDirection(selection.direction);
-              this.showPlannedDirection();
-              this.updateTargetHighlight();
-              this.autoCommitAction();
-            } else {
-              this.updateTargetHighlight();
-            }
+            this.applyPlan({ kind: 'phase', phase: 'planning' });
 
             this.hud.logTicker(`--- Turn ${msg.turnNumber} Planning Started ---`);
             break;
           }
           case 'resolution': {
             this.isResolvingPhase = true;
-            this.inputLocked = true;
             this.awaitingResolutionResults = true;
             this.board.clearTargetTelegraph();
             this.board.clearHighlight('player');
@@ -421,16 +276,7 @@ class GameApp {
                 char.clearPlanningIntent();
               }
             }
-
-            const buffered = this.inputState.nextInput;
-            if (buffered) {
-              this.hud.setAction(buffered.action);
-              this.hud.setDirection(buffered.direction);
-              this.hud.setQueued(formatActionSummary(buffered.action, buffered.direction));
-            } else {
-              this.hud.resetSelection();
-              this.hud.setCommitted(false, 'RESOLVING — QUEUE NEXT');
-            }
+            this.applyPlan({ kind: 'phase', phase: 'resolution' });
             break;
           }
           case 'round_over':
@@ -439,13 +285,8 @@ class GameApp {
             this.activeTimeline = null;
             this.resolutionRunId++;
             this.isResolvingPhase = false;
-            this.inputLocked = false;
             this.awaitingResolutionResults = false;
-            this.inputState.resetAll();
-            this.board.clearHighlight('player');
-            this.board.clearTargetTelegraph();
-            this.hud.resetSelection();
-            this.hud.setCommitted(false);
+            this.applyPlan({ kind: 'phase', phase: msg.phase });
             break;
           }
         }
@@ -514,9 +355,7 @@ class GameApp {
       }
     }
 
-    if (!this.isResolvingPhase) {
-      this.updateTargetHighlight();
-    }
+    this.renderPlan();
   }
 
   private scheduleResolutionTimeline(results: RoundResolutionResult) {
@@ -596,7 +435,7 @@ class GameApp {
           }
         }
         this.hud.updateCombatants(this.localCombatants, this.myPlayerId);
-        this.updateBufferedTargetHighlight();
+        this.renderPlan();
 
         const winner = results.winnerId
           ? results.updatedCombatants[results.winnerId]
@@ -863,87 +702,9 @@ class GameApp {
           localTarget.health = 0;
           this.hud.updateCombatants(this.localCombatants, this.myPlayerId);
         }
-        if (ev.targetId === this.myPlayerId) {
-          this.inputState.clearBuffer();
-          this.board.clearHighlight('player');
-          this.board.clearTargetTelegraph();
-          this.hud.resetSelection();
-          this.hud.setCommitted(false, 'DEFEATED');
-        }
+        if (ev.targetId === this.myPlayerId) this.renderPlan();
       });
     }
-  }
-
-  /** The current choice run through the shared rules, so the telegraph matches the engine. */
-  private plannedAction(): NormalizedAction | undefined {
-    const myChar = this.myPlayerId ? this.characters.get(this.myPlayerId) : undefined;
-    if (!myChar) return undefined;
-    return normalizeAction(myChar.combatant, this.inputState.currentChoice, this.mapSize);
-  }
-
-  /** Lights the D-pad button for the direction the planned Action will use. */
-  private showPlannedDirection() {
-    const planned = this.plannedAction();
-    if (planned?.accepted && planned.action.actionId !== HOLD.actionId) {
-      this.hud.setDirection(planned.action.direction);
-    }
-  }
-
-  private updateTargetHighlight() {
-    if (!this.myPlayerId) return;
-    const myChar = this.characters.get(this.myPlayerId);
-    if (!myChar || !myChar.combatant.isAlive) {
-      this.board.clearHighlight('player');
-      this.board.clearTargetTelegraph();
-      return;
-    }
-
-    // Hold and rejected choices (e.g. a Step off the Map) show no telegraph.
-    const planned = this.plannedAction();
-    const actionDef = planned?.accepted ? ACTIONS[planned.action.actionId] : undefined;
-    if (!planned?.accepted || !actionDef || planned.action.actionId === HOLD.actionId) {
-      this.board.clearHighlight('player');
-      this.board.clearTargetTelegraph();
-      myChar.clearPlanningIntent();
-      return;
-    }
-
-    const { actionId, direction: effectiveDir, target: targetPos } = planned.action;
-    const windUp = actionDef.windUpTime;
-
-    myChar.setPlanningIntent(actionId, effectiveDir, windUp);
-
-    this.board.setTargetTelegraph(
-      myChar.combatant.position.x,
-      myChar.combatant.position.y,
-      targetPos.x,
-      targetPos.y,
-      actionId,
-      effectiveDir,
-      windUp
-    );
-
-    this.board.setHighlight(targetPos.x, targetPos.y, this.actionHighlightColor(actionId), 'player');
-    myChar.updateFacing(effectiveDir);
-  }
-
-  private autoCommitAction() {
-    if (!this.myPlayerId || this.currentInputMode() !== 'planning') return;
-    const planned = this.plannedAction();
-    if (!planned) return;
-    // A rejected choice is never sent; the previous Lock-In stands. Showing why is #33.
-    if (!planned.accepted) {
-      console.info(`[Client] Choice not locked in: ${planned.reason}`);
-      return;
-    }
-    const { action } = planned;
-    this.network.send({ type: 'lock_in', action: toQueuedAction(this.myPlayerId, action) });
-
-    const summary = formatActionSummary(
-      action.actionId,
-      action.actionId === HOLD.actionId ? undefined : action.direction
-    );
-    this.hud.setCommitted(true, summary);
   }
 
   private onMouseMove(event: MouseEvent) {
@@ -961,16 +722,7 @@ class GameApp {
     const [firstHit] = intersects;
     if (firstHit) {
       const hitTile = firstHit.point;
-      const tx = Math.round(hitTile.x);
-      const ty = Math.round(hitTile.z);
-
-      const myChar = this.characters.get(this.myPlayerId);
-      if (myChar && myChar.combatant.isAlive) {
-        const dir = getDirectionTowards(myChar.combatant.position, { x: tx, y: ty });
-        if (dir) {
-          this.handleDirectionInput(dir);
-        }
-      }
+      this.applyPlan({ kind: 'aim', tile: { x: Math.round(hitTile.x), y: Math.round(hitTile.z) } });
     }
   }
 
@@ -987,22 +739,21 @@ class GameApp {
     else if ((gp.axes[0] ?? 0) < -deadzone || gp.buttons[14]?.pressed) dir = 'W';
     else if ((gp.axes[0] ?? 0) > deadzone || gp.buttons[15]?.pressed) dir = 'E';
 
-    const mode = this.currentInputMode();
-    if (dir && dir !== this.inputState.activeDirection(mode)) {
-      this.handleDirectionInput(dir);
+    if (dir && dir !== this.plan.activeDirection()) {
+      this.applyPlan({ kind: 'direction', direction: dir });
     }
 
     if (gp.buttons[2]?.pressed && !this.lastGamepadButtons[2]) {
-      this.handleActionInput('strike_fast');
+      this.applyPlan({ kind: 'action', actionId: 'strike_fast' });
     }
     if (gp.buttons[3]?.pressed && !this.lastGamepadButtons[3]) {
-      this.handleActionInput('strike_heavy');
+      this.applyPlan({ kind: 'action', actionId: 'strike_heavy' });
     }
     if (gp.buttons[1]?.pressed && !this.lastGamepadButtons[1]) {
-      this.handleActionInput('block');
+      this.applyPlan({ kind: 'action', actionId: 'block' });
     }
     if (gp.buttons[0]?.pressed && !this.lastGamepadButtons[0]) {
-      this.handleCancelInput();
+      this.applyPlan({ kind: 'cancel' });
     }
 
     this.lastGamepadButtons = gp.buttons.map((b) => b.pressed);
@@ -1041,11 +792,8 @@ class GameApp {
       const ratio = this.phaseDurationMs > 0 ? remaining / this.phaseDurationMs : 0;
       this.hud.updateSmoothTimer(ratio, remaining / 1000);
 
-      if (this.currentPhase === 'planning' && remaining <= 0 && !this.inputLocked) {
-        this.inputLocked = true;
-        if (!this.inputState.nextInput) {
-          this.hud.setCommitted(false, 'LOCKED — QUEUE NEXT');
-        }
+      if (this.currentPhase === 'planning' && remaining <= 0 && !this.plan.isLocked) {
+        this.applyPlan({ kind: 'countdown_ended' });
       }
     }
 
