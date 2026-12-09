@@ -10,9 +10,9 @@
     "dev:client": "npm --workspace=@game/client run dev",
     "predev": "node scripts/check-deps.mjs",
     "dev": "concurrently --kill-others --names server,client --prefix-colors blue,green \"npm:dev:server\" \"npm:dev:client\"",
-    "test": "npm run test --workspaces --if-present",
+    "test": "node --test \"scripts/*.test.mjs\" && npm run test --workspaces --if-present",
     "build": "npm --workspace=@game/shared run build && npm --workspace=@game/server run build && npm --workspace=@game/client run build",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "node scripts/typecheck.mjs",
     "check": "npm run typecheck && npm run lint && npm run test",
     "lint": "oxlint --type-aware --deny-warnings"
   },
