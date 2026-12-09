@@ -137,7 +137,7 @@
           <button id="btnPause">Pause</button>
           <button id="btnReset">Start over</button>
         </div>
-        <div class="small muted">Changes take effect at the start of the next Planning Phase.</div>
+        <div class="small muted">Changing anything here restarts the Combat Cycle half a second later, with the beat restarting with it.</div>
       </div>
 
       <div class="card">
@@ -147,7 +147,7 @@
 
       <div class="card">
         <h2>Tasting sessions</h2>
-        <div class="muted" style="margin-bottom:8px">Each step sets the timing and the other fighter, then you play a few cycles. Play at least five cycles per step before moving on.</div>
+        <div class="muted" style="margin-bottom:8px">Each step is a shortcut: one click sets several of the Timing controls above (and the other fighter), restarts the cycle and clears the stats. Then you play a few cycles. Play at least five cycles per step before moving on.</div>
         <div class="tabs" id="tabs"></div>
         <div id="scenario"></div>
       </div>
@@ -500,19 +500,26 @@ function ensureAudio() {
 }
 const toAudio = (perfT) => actx.currentTime + (perfT - performance.now()) / 1000;
 
+let pendingSounds = [];
+function track(node, at) { pendingSounds.push({ node, at }); if (pendingSounds.length > 200) pendingSounds = pendingSounds.filter((n) => n.at > actx.currentTime); }
+function silenceScheduled() {
+  if (!actx) return;
+  for (const n of pendingSounds) if (n.at > actx.currentTime) { try { n.node.stop(); } catch (_) { /* already stopped */ } }
+  pendingSounds = [];
+}
 function tone(at, freq, dur, type, gain, endFreq) {
   const o = actx.createOscillator(), g = actx.createGain();
   o.type = type; o.frequency.setValueAtTime(freq, at);
   if (endFreq) o.frequency.exponentialRampToValueAtTime(endFreq, at + dur);
   g.gain.setValueAtTime(gain, at); g.gain.exponentialRampToValueAtTime(0.0008, at + dur);
-  o.connect(g).connect(actx.destination); o.start(at); o.stop(at + dur + 0.02);
+  o.connect(g).connect(actx.destination); o.start(at); o.stop(at + dur + 0.02); track(o, at);
 }
 function noise(at, dur, gain, hp) {
   const len = Math.floor(actx.sampleRate * dur), buf = actx.createBuffer(1, len, actx.sampleRate), d = buf.getChannelData(0);
   for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 2;
   const src = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain();
   src.buffer = buf; f.type = 'highpass'; f.frequency.value = hp; g.gain.value = gain;
-  src.connect(f).connect(g).connect(actx.destination); src.start(at);
+  src.connect(f).connect(g).connect(actx.destination); src.start(at); track(src, at);
 }
 function scheduleCue(perfT, kind) {
   if (!actx || cfg.sound === 'off') return;
@@ -837,15 +844,26 @@ function syncControls() {
   $('wordDelayOut').textContent = `${cfg.wordDelayMs}ms`;
   document.querySelectorAll('#presets button').forEach((b) => b.classList.toggle('on', b.dataset.plan == cfg.planMs && b.dataset.res == cfg.resMs));
 }
+/** Ends the current cycle now and starts a fresh one in 500ms, with the beat restarting on it. */
+function restartCycle() {
+  if (G.result && G.phase !== 'planning') G.fighters = G.result.after;
+  else if (G.phase === 'planning' && !G.next) G.next = G.plan; // keep the Plan you were setting
+  if (G.fighters.you.hp <= 0 || G.fighters.bot.hp <= 0) G.roundOver = true;
+  silenceScheduled();
+  const t0 = performance.now() + 500;
+  G.realign = true;
+  startCycle(t0);
+  scheduleCue(t0, 'urgent');
+}
 function setCfg(patch, why) {
   const botChanged = patch.bot && patch.bot !== cfg.bot;
   Object.assign(cfg, patch);
   if (cfg.planMs % 500 || cfg.resMs % 500) $('snapBeats').checked = false;
   syncControls();
   if (botChanged) G.resetFighters = true;
-  G.realign = true; // the Soundtrack restarts its phrase on the next Planning Phase
   G.stats = { cycles: 0, late: 0, idle: 0, cut: 0, planUse: [], margins: [] };
-  if (why) logLine(`Timing → Planning ${cfg.planMs}ms, Resolution ${cfg.resMs}ms, grace ${cfg.graceMs}ms (${cfg.policy}), other fighter: ${cfg.bot}, word ${cfg.wordEarly ? `first (+${cfg.wordDelayMs}ms)` : 'when the blow lands'}, animation ${cfg.playSpeed}×. From the next cycle.`);
+  if (!G.paused) restartCycle();
+  if (why) logLine(`Timing → Planning ${cfg.planMs}ms, Resolution ${cfg.resMs}ms, grace ${cfg.graceMs}ms (${cfg.policy}), other fighter: ${cfg.bot}, word ${cfg.wordEarly ? `first (+${cfg.wordDelayMs}ms)` : 'when the blow lands'}, animation ${cfg.playSpeed}×. Restarting the cycle.`);
   board.focus();
 }
 for (const p of PhaseTiming.PRESETS) {
@@ -855,8 +873,8 @@ for (const p of PhaseTiming.PRESETS) {
   $('presets').append(b);
 }
 $('snapBeats').onchange = () => {
-  if ($('snapBeats').checked) { cfg.planMs = Math.max(500, Math.round(cfg.planMs / 500) * 500); cfg.resMs = Math.max(500, Math.round(cfg.resMs / 500) * 500); }
-  syncControls();
+  if ($('snapBeats').checked) setCfg({ planMs: Math.max(500, Math.round(cfg.planMs / 500) * 500), resMs: Math.max(500, Math.round(cfg.resMs / 500) * 500) });
+  else syncControls();
 };
 $('planMs').oninput = () => setCfg({ planMs: +$('planMs').value });
 $('resMs').oninput = () => setCfg({ resMs: +$('resMs').value });
@@ -870,13 +888,7 @@ $('sound').onchange = () => { cfg.sound = $('sound').value; ensureAudio(); board
 $('btnPause').onclick = () => {
   G.paused = !G.paused;
   $('btnPause').textContent = G.paused ? 'Resume' : 'Pause';
-  if (!G.paused) {
-    if (G.result && G.phase !== 'planning') G.fighters = G.result.after;
-    const t0 = performance.now() + 500;
-    G.realign = true;
-    startCycle(t0);
-    scheduleCue(t0, 'urgent');
-  }
+  if (!G.paused) restartCycle();
   board.focus();
 };
 $('btnReset').onclick = () => { ensureAudio(); reset(); board.focus(); };
