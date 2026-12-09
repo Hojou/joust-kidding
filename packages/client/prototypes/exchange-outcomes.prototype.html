@@ -1,0 +1,1095 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE · Why did I win or lose that exchange?</title>
+<!--
+  PROTOTYPE, throwaway. For "How does a player see why they won or lost an exchange?" (Hojou/joust-kidding #63).
+  Plan: three HUD variants (A, B, C) plus a rough copy of today's four channels (0), switchable with ?variant= and
+  the floating bar at the bottom (or the ← → keys). Every variant plays the same scripted exchanges, resolved by a
+  stand-in for the real resolution with the real Speeds, Stagger and damage. Not game code.
+-->
+<style>
+  :root {
+    --ink:#1d2330; --muted:#6b7385; --line:#e3e6ee; --bg:#f6f7fa;
+    --fast:#e09400; --heavy:#d9342b; --block:#0d9488; --step:#64748b;
+    --you:#2563eb; --r1:#9333ea; --r2:#a16207;
+    --good:#1e8e3e; --bad:#c5221f; --neutral:#6b7385;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:1240px; margin:0 auto; padding:18px 24px 90px; }
+  .banner { background:#fff6dc; border:1px solid #f0dc9c; padding:6px 12px; border-radius:6px; font-size:12px; color:#6b5a1e; }
+  h1 { font-size:22px; margin:12px 0 4px; }
+  h2 { font-size:15px; margin:0 0 8px; }
+  h3 { font-size:13px; margin:12px 0 4px; color:var(--muted); font-weight:600; }
+  p.lede { margin:0 0 14px; color:var(--muted); max-width:980px; }
+  .layout { display:grid; grid-template-columns:610px 1fr; gap:18px; align-items:start; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:14px; }
+  kbd { display:inline-block; padding:0 5px; border:1px solid #cfd4de; border-bottom-width:2px; border-radius:4px; font:12px ui-monospace, monospace; background:#fafbfc; }
+  button { font:inherit; padding:3px 9px; border:1px solid #cfd4de; border-radius:6px; background:#fff; cursor:pointer; }
+  button:hover { border-color:var(--ink); }
+  button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  select { font:inherit; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:6px 0; }
+  .muted { color:var(--muted); } .small { font-size:12px; }
+
+  /* Stage: canvas board with a DOM overlay for words. */
+  .stage { position:relative; width:578px; height:340px; margin:0 auto; }
+  .stage canvas { position:absolute; inset:0; border-radius:8px; background:#eef0f5; }
+  .overlay { position:absolute; inset:0; pointer-events:none; overflow:visible; }
+  .overlay > * { position:absolute; left:0; top:0; will-change:transform; }
+
+  /* Plan display (shared by every variant). */
+  .plan { display:flex; align-items:center; gap:10px; margin:10px 0 0; padding:7px 10px; border:1px solid var(--line); border-radius:8px; }
+  .plan .what { font-weight:700; font-size:15px; min-width:210px; }
+  .plan .bar { flex:1; height:10px; border-radius:5px; background:#e9ecf2; overflow:hidden; position:relative; }
+  .plan .bar > .fill { position:absolute; left:0; top:0; bottom:0; background:var(--ink); }
+  .plan .bar > .lock { position:absolute; top:0; bottom:0; right:0; background:repeating-linear-gradient(45deg,#c9ced9 0 4px,#e9ecf2 4px 8px); }
+  .plan.locked .what { color:var(--muted); }
+  .plan .extra { font-size:12px; }
+
+  #hud { margin-top:10px; }
+
+  /* Exchange list. */
+  .exlist { display:grid; grid-template-columns:1fr 1fr; gap:4px; }
+  .exlist button { text-align:left; padding:4px 8px; }
+  .exlist button .k { color:var(--muted); font-size:11px; display:block; }
+  .exlist button.on .k { color:#c8ccd6; }
+
+  table.state { border-collapse:collapse; width:100%; font-size:12px; }
+  table.state th, table.state td { border-bottom:1px solid var(--line); padding:2px 5px; text-align:left; white-space:nowrap; }
+  table.state th { color:var(--muted); font-weight:600; }
+  .log { font:12px ui-monospace, monospace; color:#3b4252; background:#fafbfc; border:1px solid var(--line); border-radius:6px; padding:6px 8px; margin-top:6px; }
+  ul.qs { margin:4px 0 0; padding-left:18px; } ul.qs li { margin:3px 0; }
+
+  /* Floating variant switcher: deliberately not part of the design being judged. */
+  .switcher { position:fixed; left:50%; bottom:16px; transform:translateX(-50%); display:flex; align-items:center; gap:6px;
+    background:#111; color:#fff; border-radius:999px; padding:6px 8px; box-shadow:0 6px 24px rgba(0,0,0,.35); z-index:50; font-size:13px; }
+  .switcher button { background:#2a2a2a; color:#fff; border:0; border-radius:999px; width:30px; height:30px; padding:0; }
+  .switcher button:hover { background:#444; }
+  .switcher .lbl { min-width:290px; text-align:center; font-weight:600; }
+
+  /* ---------- Variant 0: today (rough) ---------- */
+  .t-badge { font:700 13px system-ui; padding:2px 8px; border-radius:6px; background:#222; color:#fff; white-space:nowrap; }
+  .t-note { font:600 12px system-ui; color:#333; background:rgba(255,255,255,.92); border:1px solid #ccc; padding:2px 6px; border-radius:4px; white-space:nowrap; max-width:none; }
+  .t-dmg { font:800 18px system-ui; color:#d9342b; text-shadow:0 1px 0 #fff; }
+  .t-stag { font:11px ui-monospace, monospace; color:#555; white-space:nowrap; }
+  .t-ticker { font:12px ui-monospace, monospace; max-height:120px; overflow:auto; background:#1d2330; color:#d6dae3; border-radius:6px; padding:6px 8px; margin-top:8px; }
+  .t-ticker div { opacity:.95; } .t-ticker div:first-child { color:#fff; font-weight:700; }
+  .t-dock { display:flex; gap:6px; margin-top:8px; }
+  .t-dock div { flex:1; border:1px solid var(--line); border-radius:6px; padding:5px 7px; font-size:12px; }
+
+  /* ---------- Variant A: the badge says why ---------- */
+  .a-badge { transform-origin:50% 100%; text-align:center; white-space:nowrap; }
+  .a-badge .w { display:inline-flex; align-items:center; gap:5px; font:900 17px/1 system-ui; letter-spacing:.03em; color:#fff; padding:5px 9px 5px 6px; border-radius:7px; box-shadow:0 2px 6px rgba(0,0,0,.25); }
+  .a-badge .n { display:inline-grid; place-items:center; width:18px; height:18px; border-radius:50%; background:rgba(255,255,255,.95); color:var(--ink); font:800 11px system-ui; }
+  .a-badge .d { font:800 15px system-ui; opacity:.95; }
+  .a-badge .c { display:block; font:600 11px system-ui; color:var(--ink); background:rgba(255,255,255,.95); margin-top:2px; padding:1px 6px; border-radius:4px; }
+  .a-badge.good .w { outline:3px solid var(--good); }
+  .a-badge.bad .w { outline:3px solid var(--bad); }
+  .a-stag { display:flex; align-items:center; gap:3px; font:700 11px system-ui; color:#475063; background:#fff; border:1px solid #c9ced9; border-radius:10px; padding:1px 6px 1px 3px; white-space:nowrap; }
+  .a-stag i { display:inline-block; width:5px; height:10px; border-radius:1px; background:#cfd4de; }
+  .a-stag i.on { background:#475063; }
+  .a-dock { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+  .a-dock .key { border:1px solid var(--line); border-radius:8px; padding:6px 8px; transition:box-shadow .5s, background .5s; }
+  .a-dock .key .t { font-weight:700; }
+  .a-dock .key .t kbd { margin-right:4px; }
+  .a-dock .key .r { font-size:12px; color:var(--muted); }
+  .a-dock .key .r b { color:var(--ink); }
+  .a-dock .key.sel { border-color:var(--ink); box-shadow:inset 0 0 0 1px var(--ink); }
+  .a-dock .key.flash { background:#fff4cf; transition:none; }
+  .a-steps { font-size:12px; color:var(--muted); margin-top:5px; }
+
+  /* ---------- Variant B: one verdict line, plus the triangle ---------- */
+  .b-mark { display:grid; place-items:center; width:22px; height:22px; border-radius:50%; background:var(--ink); color:#fff; font:800 12px system-ui; box-shadow:0 0 0 2px #fff; }
+  .b-mark.good { background:var(--good); } .b-mark.bad { background:var(--bad); } .b-mark.neutral { background:var(--neutral); }
+  .b-wrap { display:grid; grid-template-columns:1fr 190px; gap:12px; align-items:start; }
+  .b-card { border:1px solid var(--line); border-radius:8px; padding:8px 10px; min-height:118px; }
+  .b-card .head { font:800 20px/1.1 system-ui; margin-bottom:6px; }
+  .b-card .head.good { color:var(--good); } .b-card .head.bad { color:var(--bad); } .b-card .head.neutral { color:var(--neutral); }
+  .b-line { display:flex; gap:7px; align-items:baseline; margin:3px 0; transition:background .4s; border-radius:4px; padding:1px 3px; }
+  .b-line.now { background:#fff4cf; transition:none; }
+  .b-line .n { flex:none; display:inline-grid; place-items:center; width:18px; height:18px; border-radius:50%; color:#fff; font:800 11px system-ui; background:var(--neutral); }
+  .b-line .n.good { background:var(--good); } .b-line .n.bad { background:var(--bad); }
+  .b-line .w { font-weight:800; }
+  .b-line .s { color:#3b4252; }
+  .b-line .tm { color:var(--muted); font-size:11px; margin-left:auto; white-space:nowrap; }
+  .b-next { font-size:12px; color:#3b4252; margin-top:6px; border-top:1px dashed var(--line); padding-top:4px; }
+  .b-late { display:inline-block; font:800 11px system-ui; background:#475063; color:#fff; border-radius:4px; padding:0 5px; }
+  .b-tri text { font:700 11px system-ui; }
+  .b-tri-cap { font-size:12px; text-align:center; color:#3b4252; min-height:34px; }
+
+  /* ---------- Variant C: the Speed ribbon ---------- */
+  .c-word { font:800 12px system-ui; color:#fff; padding:1px 6px; border-radius:4px; white-space:nowrap; }
+  .c-rib text { font:11px system-ui; fill:#3b4252; }
+  .c-rib .lbl { font-weight:700; }
+  .c-dock { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:6px; }
+  .c-dock .key { border:1px solid var(--line); border-radius:8px; padding:5px 7px; font-size:12px; }
+  .c-dock .key.sel { border-color:var(--ink); box-shadow:inset 0 0 0 1px var(--ink); }
+  .c-dock .mini { height:6px; background:#eef0f5; border-radius:3px; position:relative; margin:4px 0 3px; }
+  .c-dock .mini > div { position:absolute; top:0; bottom:0; left:0; border-radius:3px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="banner">PROTOTYPE, throwaway. For the ticket “How does a player see why they won or lost an exchange?” (Hojou/joust-kidding #63). Not game code. The board and the resolution are a stand-in that uses the real Speeds, Stagger and damage (ADR 0007), and the one-window Combat Cycle (ADR 0010).</div>
+  <h1>Why did I win or lose that exchange?</h1>
+  <p class="lede">
+    <b>The question:</b> how does the game teach the counter triangle (Fast Strike beats Heavy Strike, Heavy Strike beats Block, Block beats Fast Strike), and how does each outcome show its cause: Disruption, Stagger, Whiff, Bounce, Clash?
+    <b>The constraint</b> (ADR 0010): every Combat Badge of an exchange appears <i>at once</i> as the Combat Cycle starts, and you plan while the animation plays underneath in Speed order.
+    <br><b>How to use it:</b> flip the variants with the black bar at the bottom (or <kbd>←</kbd> <kbd>→</kbd>). Pick an exchange on the right (<kbd>[</kbd> <kbd>]</kbd>). Each one loops every Combat Cycle (2s). Slow it down to see the order underneath.
+    Keys as in the game: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> direction, <kbd>U</kbd> Fast Strike, <kbd>I</kbd> Heavy Strike, <kbd>O</kbd> Block, <kbd>Space</kbd>/<kbd>Esc</kbd> Cancel. Your Plan only counts in “Free play”; in the scripted exchanges it only shows what the HUD teaches while you plan.
+  </p>
+
+  <div class="layout">
+    <div>
+      <div class="card">
+        <div class="stage">
+          <canvas id="board" width="578" height="340"></canvas>
+          <div class="overlay" id="overlay"></div>
+        </div>
+        <div class="plan" id="planBox">
+          <div class="what" id="planWhat">Plan: Hold</div>
+          <div class="bar"><div class="fill" id="planFill"></div><div class="lock" id="planLock"></div></div>
+          <div class="extra" id="planExtra"></div>
+        </div>
+        <div id="hud"></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>Exchanges</h2>
+        <div class="exlist" id="exlist"></div>
+        <div class="row" style="margin-top:8px">
+          <label>Play at <select id="speed">
+            <option value="1">1× (real)</option><option value="0.5">0.5×</option><option value="0.25">0.25×</option><option value="0.1">0.1×</option>
+          </select></label>
+          <label>RTT <select id="rtt">
+            <option value="20">20ms (local)</option><option value="200" selected>200ms (Denmark–India)</option><option value="350">350ms</option>
+          </select></label>
+          <label><input type="checkbox" id="advance"> Go on to the next exchange each cycle</label>
+          <button id="pause">Pause</button>
+        </div>
+        <div class="small muted">Slowing down slows the whole Combat Cycle, Plan countdown included. The words still appear at once; only the animation underneath takes its time.</div>
+      </div>
+
+      <div class="card">
+        <h2 id="qTitle">React to this variant</h2>
+        <div id="qBody" class="small"></div>
+      </div>
+
+      <div class="card">
+        <h2>What the server resolved <span class="small muted" id="cycleNo"></span></h2>
+        <div id="stateTable"></div>
+        <div class="log" id="eventLog"></div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<div class="switcher" id="switcher">
+  <button id="prevV" title="Previous variant (←)">◀</button>
+  <div class="lbl" id="vLabel"></div>
+  <button id="nextV" title="Next variant (→)">▶</button>
+</div>
+
+<script>
+/* ============================================================================
+ * The rules: a stand-in for packages/shared/src/engine/resolution.ts with the real
+ * numbers from packages/shared/src/config/actions.ts. Several fighters, Speed order,
+ * Directional Guard, Guard Break, Disruption, Clash, Bounce, Whiff, Stagger.
+ * ==========================================================================*/
+const SPEC = {
+  hold:  { name:'Hold' },
+  step:  { name:'Step', speed:.35, wind:.15, exec:.20, staggers:true, st:{} },
+  fast:  { name:'Fast Strike', key:'U', speed:.20, wind:.15, exec:.05, dmg:15, staggers:true, st:{ blocked:.15, whiff:.15, disrupted:.15 } },
+  heavy: { name:'Heavy Strike', key:'I', speed:.50, wind:.35, exec:.15, dmg:35, staggers:true, st:{ whiff:.25, disrupted:.25 } },
+  block: { name:'Block', key:'O', speed:.10, wind:.05, exec:.05, staggers:false, st:{ broken:.2, whiff:.2, disrupted:.2 } },
+};
+const BEATS = { fast:'heavy', heavy:'block', block:'fast' };
+const LOSES = { fast:'block', heavy:'fast', block:'heavy' };
+const COLOR = { fast:'#e09400', heavy:'#d9342b', block:'#0d9488', step:'#64748b', hold:'#94a3b8' };
+const FCOLOR = { you:'#2563eb', r1:'#9333ea', r2:'#a16207' };
+const COLS = 7, ROWS = 3;
+const DIRS = { N:[0,-1], S:[0,1], E:[1,0], W:[-1,0] };
+const ARROW = { N:'↑', S:'↓', E:'→', W:'←' };
+const add = (p, d) => ({ x:p.x + DIRS[d][0], y:p.y + DIRS[d][1] });
+const same = (a, b) => a && b && a.x === b.x && a.y === b.y;
+const onMap = (p) => p.x >= 0 && p.y >= 0 && p.x < COLS && p.y < ROWS;
+const copy = (o) => JSON.parse(JSON.stringify(o));
+const r2 = (n) => Math.round(n * 1000) / 1000;
+const isStrike = (a) => a === 'fast' || a === 'heavy';
+
+function resolve(before, plans) {
+  const ids = Object.keys(before);
+  const f = copy(before);
+  const acts = [];
+  for (const id of ids) {
+    const p = plans[id];
+    if (!p || p.action === 'hold' || f[id].hp <= 0) continue;
+    const s = SPEC[p.action];
+    f[id].facing = p.dir; // Facing turns to the Action's direction as Resolution starts
+    const stag = s.staggers ? (before[id].stagger || 0) : 0;
+    acts.push({ id, action:p.action, dir:p.dir, base:s.speed, stag, t:r2(s.speed + stag), done:false, outcome:null });
+  }
+  acts.sort((a, b) => a.t - b.t);
+  const actOf = (id) => acts.find((a) => a.id === id);
+  const at = (p) => ids.find((id) => f[id].hp > 0 && f[id].x === p.x && f[id].y === p.y);
+  const events = [];
+  const guard = {};
+  for (const t of [...new Set(acts.map((a) => a.t))]) {
+    const group = acts.filter((a) => a.t === t && !a.done);
+    for (const a of group.filter((a) => a.action === 'block')) {
+      guard[a.id] = a.dir; a.done = true; a.guardAt = t;
+      events.push({ t, kind:'guard', actor:a.id });
+    }
+    // Steps that land at the same moment are settled together.
+    const steps = group.filter((a) => a.action === 'step');
+    const tgt = new Map(steps.map((a) => [a.id, add(f[a.id], a.dir)]));
+    const bounced = new Map();
+    for (const a of steps) {
+      const T = tgt.get(a.id);
+      if (!onMap(T)) { bounced.set(a.id, { cause:'edge' }); continue; }
+      const rival = steps.find((b) => b !== a && same(tgt.get(b.id), T));
+      if (rival) { bounced.set(a.id, { cause:'contest', with:rival.id }); continue; }
+      const occ = at(T);
+      if (occ) {
+        const ob = steps.find((b) => b.id === occ);
+        if (ob && same(tgt.get(ob.id), f[a.id])) { bounced.set(a.id, { cause:'swap', with:occ }); continue; }
+        if (!ob) { bounced.set(a.id, { cause:'occupied', with:occ }); continue; }
+      }
+    }
+    for (const a of steps) {
+      a.done = true;
+      const from = { x:f[a.id].x, y:f[a.id].y };
+      const b = bounced.get(a.id);
+      if (!b) continue;
+      a.outcome = 'bounced';
+      events.push({ t, kind:'bounce', actor:a.id, on:[a.id], word:'BOUNCE', from, toward:tgt.get(a.id), cause:b.cause, with:b.with });
+      // A mutual Bounce is one word over both fighters, not two.
+      const pair = events.find((e) => e.kind === 'bounce' && e.t === t && e.actor === b.with && e.with === a.id && e.word);
+      if (pair && (b.cause === 'contest' || b.cause === 'swap')) { pair.on.push(a.id); events[events.length - 1].word = undefined; }
+    }
+    for (const a of steps) if (!bounced.get(a.id)) {
+      const from = { x:f[a.id].x, y:f[a.id].y }, to = tgt.get(a.id);
+      f[a.id].x = to.x; f[a.id].y = to.y; a.outcome = 'moved';
+      events.push({ t, kind:'move', actor:a.id, from, to });
+    }
+    // Strikes: Clashes first (same moment, head-on), then the rest.
+    const strikes = group.filter((a) => isStrike(a.action));
+    for (const a of strikes) {
+      if (a.done) continue;
+      const v = at(add(f[a.id], a.dir)), va = v && actOf(v);
+      if (va && !va.done && va.t === t && isStrike(va.action) && same(add(f[v], va.dir), f[a.id])) {
+        a.done = va.done = true; a.outcome = va.outcome = 'clash';
+        events.push({ t, kind:'clash', actor:a.id, target:v, on:[a.id, v], word:'CLASH' });
+      }
+    }
+    for (const a of strikes) {
+      if (a.done) continue;
+      a.done = true;
+      const s = SPEC[a.action], T = add(f[a.id], a.dir), v = at(T);
+      if (!v) {
+        a.outcome = 'whiff';
+        const left = ids.find((id) => id !== a.id && same(before[id], T));
+        events.push({ t, kind:'whiff', actor:a.id, on:[a.id], word:'WHIFF', at:T, cause:left ? 'steppedAway' : 'empty', with:left });
+        continue;
+      }
+      const va = actOf(v);
+      const guarded = guard[v] && same(add(f[v], guard[v]), f[a.id]);
+      if (guarded && a.action === 'fast') {
+        a.outcome = 'blocked'; va.outcome = 'intercepted';
+        events.push({ t, kind:'blocked', actor:a.id, target:v, on:[a.id], word:'BLOCKED' });
+        continue;
+      }
+      f[v].hp = Math.max(0, f[v].hp - s.dmg); a.outcome = 'hit';
+      if (guarded) {
+        va.outcome = 'broken'; delete guard[v];
+        events.push({ t, kind:'guardbreak', actor:a.id, target:v, on:[v], word:'GUARD BREAK', dmg:s.dmg });
+      } else if (va && !va.done && va.action !== 'step') {
+        va.done = true; va.outcome = 'disrupted'; va.disruptedAt = t;
+        const cause = va.stag > 0 && va.base <= t + 1e-9 ? 'stagger' : 'triangle';
+        events.push({ t, kind:'disrupted', actor:a.id, target:v, on:[v], word:'DISRUPTED', dmg:s.dmg, cause });
+      } else {
+        let cause = 'open';
+        if (va && va.action === 'block') cause = 'flank';
+        else if (va && va.action === 'step') cause = va.done ? 'steppedIn' : 'beforeStep';
+        else if (va && isStrike(va.action)) cause = 'trade';
+        events.push({ t, kind:'hit', actor:a.id, target:v, on:[v], word:'HIT', dmg:s.dmg, cause });
+      }
+      if (f[v].hp <= 0) events.push({ t:r2(t + .05), kind:'down', actor:v, on:[v], word:'DEFEATED' });
+    }
+  }
+  for (const a of acts) if (a.action === 'block' && !a.outcome) {
+    a.outcome = 'whiff';
+    events.push({ t:.75, kind:'blockwhiff', actor:a.id, on:[a.id], word:'WHIFF', cause:'noStrike' });
+  }
+  for (const id of ids) {
+    const a = actOf(id);
+    f[id].stagger = a ? (SPEC[a.action].st[a.outcome] || 0) : 0;
+  }
+  const words = events.filter((e) => e.word);
+  words.forEach((e, i) => { e.ord = i + 1; });
+  return { before, plans, after:f, acts, events, words };
+}
+
+/* ============================================================================
+ * Words. Everything the variants print comes from here, in GLOSSARY terms.
+ * ==========================================================================*/
+const NM = { you:'You', r1:'Rival', r2:'Rival 2' };
+const nm = (id) => NM[id];
+const poss = (id) => (id === 'you' ? 'your' : `${NM[id]}'s`);
+const Poss = (id) => (id === 'you' ? 'Your' : `${NM[id]}'s`);
+const sec = (t) => `${t.toFixed(2)}s`;
+const planText = (p) => (!p || p.action === 'hold' ? 'Hold' : `${SPEC[p.action].name} ${ARROW[p.dir]}`);
+
+/** +1 good for you, -1 bad for you, 0 neither. */
+function verdict(e) {
+  if (e.kind === 'clash') return 0;
+  if (e.kind === 'bounce' && (e.cause === 'contest' || e.cause === 'swap')) return 0;
+  if (e.on.includes('you')) return -1;
+  if (e.actor === 'you' || e.target === 'you' || ['whiff', 'blockwhiff', 'bounce', 'down'].includes(e.kind)) return 1;
+  return 0; // Rival against Rival 2
+}
+const vClass = (v) => (v > 0 ? 'good' : v < 0 ? 'bad' : 'neutral');
+
+/** The winning edge of the counter triangle this event shows, if any: [winner, loser]. */
+function triangleEdge(e, res) {
+  const A = res.acts.find((a) => a.id === e.actor), V = e.target && res.acts.find((a) => a.id === e.target);
+  if (e.kind === 'disrupted' && e.cause === 'triangle' && A && V && BEATS[A.action] === V.action) return ['fast', 'heavy'];
+  if (e.kind === 'blocked') return ['block', 'fast'];
+  if (e.kind === 'guardbreak') return ['heavy', 'block'];
+  return null;
+}
+
+/** A few words: why. Used on a badge. */
+function causeShort(e, res) {
+  const A = res.acts.find((a) => a.id === e.actor), V = e.target && res.acts.find((a) => a.id === e.target);
+  switch (e.kind) {
+    case 'disrupted':
+      return e.cause === 'stagger'
+        ? `Stagger: ${sec(V.t)} vs ${sec(A.t)}`
+        : `${SPEC[A.action].name} beats ${SPEC[V.action].name}`;
+    case 'blocked': return 'Block beats Fast Strike';
+    case 'guardbreak': return 'Heavy Strike beats Block';
+    case 'whiff': return e.cause === 'steppedAway' ? `${nm(e.with)} Stepped away first` : 'nobody on that tile';
+    case 'blockwhiff': return 'no strike came at it';
+    case 'bounce': return { contest:'same tile, same Weight', swap:'head-on swap', occupied:`${nm(e.with) || 'they'} stayed put`, edge:'Map edge' }[e.cause];
+    case 'clash': return 'same Action, same moment';
+    case 'hit': return { open:`${nm(e.target)} Held`, flank:'Block faced the other way', beforeStep:'landed before the Step', steppedIn:'Stepped into it', trade:'traded blows' }[e.cause];
+    case 'down': return 'out of the Round';
+  }
+  return '';
+}
+
+/** A whole sentence: who did what to whom, and why. */
+function sentence(e, res) {
+  const A = res.acts.find((a) => a.id === e.actor), V = e.target && res.acts.find((a) => a.id === e.target);
+  const an = A && SPEC[A.action].name, vn = V && SPEC[V.action].name;
+  switch (e.kind) {
+    case 'disrupted':
+      return e.cause === 'stagger'
+        ? `${Poss(e.target)} ${vn} came late (Staggered, ${sec(V.t)}), so ${poss(e.actor)} ${an} (${sec(A.t)}) Disrupted it.`
+        : `${Poss(e.actor)} ${an} landed first and Disrupted ${poss(e.target)} ${vn}.`;
+    case 'blocked': return `${Poss(e.target)} Block stopped ${poss(e.actor)} Fast Strike.`;
+    case 'guardbreak': return `${Poss(e.actor)} Heavy Strike broke ${poss(e.target)} Block.`;
+    case 'whiff': return e.cause === 'steppedAway'
+      ? `${Poss(e.actor)} ${an} hit an empty tile: ${nm(e.with)} Stepped away at ${sec(res.acts.find((a) => a.id === e.with).t)}.`
+      : `${Poss(e.actor)} ${an} hit an empty tile.`;
+    case 'blockwhiff': return `${Poss(e.actor)} Block caught nothing.`;
+    case 'bounce': return ({
+      contest:() => `${nm(e.actor)} and ${nm(e.with)} Stepped into the same tile; equal Weight, so both bounced.`,
+      swap:() => `${nm(e.actor)} and ${nm(e.with)} tried to swap tiles head-on.`,
+      occupied:() => `${Poss(e.actor)} Step bounced off ${nm(e.with)}, who stayed put.`,
+      edge:() => `${Poss(e.actor)} Step hit the Map edge.`,
+    }[e.cause])();
+    case 'clash': return `${nm(e.actor)} and ${nm(e.target)} both used ${an} at the same moment (${sec(e.t)}); the strikes cancelled out.`;
+    case 'hit': return `${Poss(e.actor)} ${an} hit ${e.target === 'you' ? 'you' : nm(e.target)}` + ({
+      open:() => ` (${e.target === 'you' ? 'you' : 'they'} Held).`,
+      flank:() => `: ${poss(e.target)} Block faced ${ARROW[V.dir]}, and a Block only covers its Facing.`,
+      beforeStep:() => ' before their Step landed.', steppedIn:() => ' as they Stepped in.', trade:() => '; both strikes landed.',
+    }[e.cause])();
+    case 'down': return `${nm(e.actor)} ${e.actor === 'you' ? 'are' : 'is'} defeated.`;
+  }
+  return '';
+}
+
+/** What the Stagger an exchange leaves means for the next Combat Cycle, in words. */
+function staggerWhy(id, res) {
+  const a = res.acts.find((x) => x.id === id);
+  if (!a || !res.after[id].stagger) return '';
+  const o = { blocked:'Blocked', whiff:'Whiffed', disrupted:'Disrupted', broken:'guard broken' }[a.outcome] || a.outcome;
+  return `${SPEC[a.action].name} ${o}`;
+}
+/** Stagger as pips instead of a decimal: 0.15s → 1, 0.2s → 2, 0.25s → 3. */
+const pips = (s) => (s <= 0 ? 0 : s <= .15 ? 1 : s <= .2 ? 2 : 3);
+
+/* ============================================================================
+ * The scripted exchanges. Each is a start state and everyone's Plan.
+ * ==========================================================================*/
+const F = (x, y, facing, extra = {}) => ({ x, y, facing, hp:100, stagger:0, ...extra });
+const P = (action, dir) => (action === 'hold' ? { action:'hold' } : { action, dir });
+const EXCHANGES = [
+  { key:'hit', title:'Hit', note:'Rival Holds', fighters:{ you:F(2,1,'E'), r1:F(3,1,'W') }, plans:{ you:P('fast','E'), r1:P('hold') } },
+  { key:'disrupt', title:'Disruption', note:'Fast beats Heavy', fighters:{ you:F(2,1,'E'), r1:F(3,1,'W') }, plans:{ you:P('fast','E'), r1:P('heavy','W') } },
+  { key:'blocked', title:'Blocked', note:'Block beats Fast', fighters:{ you:F(2,1,'E'), r1:F(3,1,'W') }, plans:{ you:P('fast','E'), r1:P('block','W') } },
+  { key:'guardbreak', title:'Guard Break', note:'Heavy beats Block', fighters:{ you:F(2,1,'E'), r1:F(3,1,'W') }, plans:{ you:P('heavy','E'), r1:P('block','W') } },
+  { key:'whiff', title:'Whiff', note:'they Stepped away first', fighters:{ you:F(2,1,'E'), r1:F(3,1,'W') }, plans:{ you:P('heavy','E'), r1:P('step','E') } },
+  { key:'blockwhiff', title:'Whiff (Block)', note:'Blocked nothing', fighters:{ you:F(2,1,'E'), r1:F(4,1,'W') }, plans:{ you:P('block','E'), r1:P('step','N') } },
+  { key:'bounce', title:'Bounce', note:'both Step into one tile', fighters:{ you:F(1,1,'E'), r1:F(3,1,'W') }, plans:{ you:P('step','E'), r1:P('step','W') } },
+  { key:'clash', title:'Clash', note:'Fast vs Fast', fighters:{ you:F(2,1,'E'), r1:F(3,1,'W') }, plans:{ you:P('fast','E'), r1:P('fast','W') } },
+  { key:'stagger', title:'Stagger decides', note:'you were Staggered, Fast vs Fast', fighters:{ you:F(2,1,'E',{ stagger:.15 }), r1:F(3,1,'W') }, plans:{ you:P('fast','E'), r1:P('fast','W') } },
+  { key:'staggerwin', title:'Staggered, still wins', note:'right counter beats Stagger', fighters:{ you:F(2,1,'E',{ stagger:.25 }), r1:F(3,1,'W') }, plans:{ you:P('fast','E'), r1:P('heavy','W') } },
+  { key:'three', title:'Three at once', note:'Directional Guard', fighters:{ you:F(3,1,'E'), r1:F(4,1,'W'), r2:F(2,1,'E') }, plans:{ you:P('block','E'), r1:P('fast','W'), r2:P('heavy','E') } },
+  { key:'free', title:'Free play', note:'vs a bot, your Plan counts', free:true },
+];
+
+/* ============================================================================
+ * Clock: one Combat Cycle = 2s. The outcome shows at its start; your countdown
+ * ends RTT + 60ms before its end (ADR 0010). A virtual clock so it can slow down.
+ * ==========================================================================*/
+const CYCLE_MS = 2000, MARGIN_MS = 60;
+const $ = (id) => document.getElementById(id);
+const G = {
+  vt:0, last:performance.now(), scale:1, paused:false,
+  cycleStart:0, cycle:0, ex:0, res:null,
+  plan:{ action:'hold' }, lockedPlan:{ action:'hold' }, locked:false,
+  free:null, variant:'A',
+};
+const deadlineMs = () => CYCLE_MS - Number($('rtt').value) - MARGIN_MS;
+
+function freeStart() { return { you:F(2,1,'E'), r1:F(4,1,'W') }; }
+
+function botPlan(state) {
+  const me = state.r1, you = state.you;
+  const dx = you.x - me.x, dy = you.y - me.y;
+  if (Math.abs(dx) + Math.abs(dy) === 1) {
+    const dir = dx === 1 ? 'E' : dx === -1 ? 'W' : dy === 1 ? 'S' : 'N';
+    const r = Math.random();
+    return P(r < .36 ? 'fast' : r < .68 ? 'heavy' : r < .92 ? 'block' : 'hold', dir);
+  }
+  if (Math.random() < .2) return P('hold');
+  const dir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'E' : 'W') : (dy > 0 ? 'S' : 'N');
+  return P('step', dir);
+}
+
+/** A new Combat Cycle starts: resolve and show the outcome of the last one. */
+function startCycle() {
+  G.cycle++;
+  G.cycleStart = G.vt;
+  const ex = EXCHANGES[G.ex];
+  if (ex.free) {
+    if (!G.free || G.free.you.hp <= 0 || G.free.r1.hp <= 0) G.free = freeStart();
+    G.res = resolve(G.free, { you:G.lockedPlan, r1:botPlan(G.free) });
+    G.free = copy(G.res.after);
+  } else {
+    G.res = resolve(ex.fighters, ex.plans);
+  }
+  G.lockedPlan = { action:'hold' };
+  G.locked = false;
+  V().outcome(G.res);
+  renderState();
+}
+
+function tick(now) {
+  const dt = Math.min(100, now - G.last); G.last = now;
+  if (!G.paused) G.vt += dt * G.scale;
+  let ct = G.vt - G.cycleStart;
+  if (!G.locked && ct >= deadlineMs()) { G.locked = true; G.lockedPlan = copy(G.plan); if (EXCHANGES[G.ex].free) G.plan = { action:'hold' }; }
+  if (ct >= CYCLE_MS) {
+    if ($('advance').checked && !EXCHANGES[G.ex].free) selectEx((G.ex + 1) % (EXCHANGES.length - 1), false);
+    startCycle(); ct = 0;
+  }
+  const tau = ct / 1000; // seconds into the Resolution animation
+  drawBoard(tau, G.res);
+  drawPlan(ct);
+  V().frame(tau, G.res, ct);
+  requestAnimationFrame(tick);
+}
+
+/* ============================================================================
+ * The board, and the animation that plays underneath every variant.
+ * ==========================================================================*/
+const board = $('board'), ctx = board.getContext('2d');
+const OX = 16, OY = 92, CELL = 78;
+const cx = (p) => OX + (p.x + .5) * CELL, cy = (p) => OY + (p.y + .5) * CELL;
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+const ease = (v) => 1 - Math.pow(1 - clamp01(v), 3);
+
+/** Where a fighter is drawn at time tau. */
+function posAt(id, tau, res) {
+  const b = res.before[id];
+  let x = cx(b), y = cy(b);
+  for (const e of res.events) {
+    if (e.actor !== id) continue;
+    if (e.kind === 'move') {
+      const k = ease((tau - (e.t - .2)) / .2);
+      x = cx(e.from) + (cx(e.to) - cx(e.from)) * k; y = cy(e.from) + (cy(e.to) - cy(e.from)) * k;
+    }
+    if (e.kind === 'bounce') {
+      const k = tau < e.t - .2 ? 0 : tau < e.t ? ease((tau - (e.t - .2)) / .2) * .42 : .42 * (1 - ease((tau - e.t) / .18));
+      x = cx(e.from) + (cx(e.toward) - cx(e.from)) * k; y = cy(e.from) + (cy(e.toward) - cy(e.from)) * k;
+    }
+  }
+  // Recoil after a Block or a Clash.
+  for (const e of res.events) {
+    if (!(e.kind === 'blocked' && e.actor === id) && !(e.kind === 'clash' && e.on.includes(id))) continue;
+    const a = res.acts.find((q) => q.id === id);
+    const k = tau < e.t ? 0 : Math.sin(clamp01((tau - e.t) / .3) * Math.PI) * 9;
+    x -= DIRS[a.dir][0] * k; y -= DIRS[a.dir][1] * k;
+  }
+  return { x, y };
+}
+
+function hpAt(id, tau, res) {
+  let hp = res.before[id].hp;
+  for (const e of res.events) if (e.target === id && e.dmg && tau >= e.t) hp -= e.dmg;
+  return Math.max(0, hp);
+}
+
+function drawBoard(tau, res) {
+  ctx.clearRect(0, 0, board.width, board.height);
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    ctx.fillStyle = (x + y) % 2 ? '#e4e7ee' : '#eceef3';
+    ctx.fillRect(OX + x * CELL, OY + y * CELL, CELL, CELL);
+  }
+  ctx.strokeStyle = '#d4d8e2'; ctx.strokeRect(OX + .5, OY + .5, COLS * CELL, ROWS * CELL);
+  if (!res) return;
+
+  for (const id of Object.keys(res.before)) {
+    const a = res.acts.find((q) => q.id === id);
+    const p = posAt(id, tau, res);
+    const facing = a ? a.dir : res.before[id].facing;
+    const d = DIRS[facing];
+    const down = hpAt(id, tau, res) <= 0;
+    ctx.globalAlpha = down ? .35 : 1;
+
+    // Stagger, underneath: the fighter is stuck (grey ring) until its late Action can start.
+    if (a && a.stag > 0 && tau < a.stag) {
+      ctx.save(); ctx.strokeStyle = '#475063'; ctx.lineWidth = 3; ctx.setLineDash([4, 4]);
+      ctx.lineDashOffset = -tau * 60;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 28, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    }
+
+    // Body and Facing.
+    ctx.fillStyle = FCOLOR[id];
+    ctx.beginPath(); ctx.arc(p.x, p.y, 20, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(p.x + d[0] * 28, p.y + d[1] * 28);
+    ctx.lineTo(p.x + d[0] * 18 - d[1] * 8, p.y + d[1] * 18 - d[0] * 8);
+    ctx.lineTo(p.x + d[0] * 18 + d[1] * 8, p.y + d[1] * 18 + d[0] * 8);
+    ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = '700 11px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(id === 'you' ? 'You' : id === 'r1' ? 'R' : 'R2', p.x, p.y);
+
+    // Health bar.
+    const hp = hpAt(id, tau, res);
+    ctx.fillStyle = '#cfd4de'; ctx.fillRect(p.x - 22, p.y + 25, 44, 4);
+    ctx.fillStyle = hp > 30 ? '#3aa657' : '#d9342b'; ctx.fillRect(p.x - 22, p.y + 25, 44 * hp / 100, 4);
+    ctx.globalAlpha = 1;
+
+    if (a) drawAction(a, p, tau, res);
+  }
+  // Impacts on top.
+  for (const e of res.events) drawImpact(e, tau, res);
+}
+
+function drawAction(a, p, tau, res) {
+  const d = DIRS[a.dir], ang = Math.atan2(d[1], d[0]), col = COLOR[a.action];
+  if (a.action === 'block') {
+    const broken = res.events.find((e) => e.kind === 'guardbreak' && e.target === a.id);
+    const whiff = a.outcome === 'whiff';
+    if (tau < .05 || (broken && tau >= broken.t)) return;
+    const up = clamp01((tau - .05) / .05);
+    const fade = whiff ? 1 - clamp01((tau - .75) / .3) : 1 - clamp01((tau - 1.2) / .3);
+    if (fade <= 0) return;
+    ctx.save(); ctx.globalAlpha = up * fade; ctx.strokeStyle = whiff && tau > .75 ? '#94a3b8' : col; ctx.lineWidth = 6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(p.x, p.y, 31, ang - .85, ang + .85); ctx.stroke(); ctx.restore();
+    return;
+  }
+  if (!isStrike(a.action)) return;
+  const s = SPEC[a.action];
+  const start = a.t - s.wind - s.exec, swing = a.t - s.exec;
+  const cut = a.disruptedAt;
+  if (tau < start) return;
+  if (cut !== undefined && tau >= cut) {
+    // Disrupted: the wind-up breaks off and the weapon is knocked away.
+    const k = clamp01((tau - cut) / .45);
+    if (k >= 1) return;
+    ctx.save(); ctx.globalAlpha = 1 - k; ctx.strokeStyle = col; ctx.lineWidth = 4;
+    const fx = p.x - d[0] * (10 + k * 40) + d[1] * k * 25, fy = p.y - d[1] * (10 + k * 40) - d[0] * k * 25;
+    ctx.translate(fx, fy); ctx.rotate(k * 9);
+    ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(10, 0); ctx.stroke(); ctx.restore();
+    return;
+  }
+  if (tau < swing) {
+    // Wind-up: a growing wedge behind the fighter.
+    const k = clamp01((tau - start) / s.wind);
+    ctx.save(); ctx.globalAlpha = .55; ctx.fillStyle = col;
+    ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.arc(p.x, p.y, 20 + 16 * k, ang + Math.PI - .7 * k, ang + Math.PI + .7 * k); ctx.closePath(); ctx.fill(); ctx.restore();
+    return;
+  }
+  // Execute, then the blade hangs out briefly.
+  const k = clamp01((tau - swing) / s.exec), fade = 1 - clamp01((tau - a.t - .15) / .2);
+  if (fade <= 0) return;
+  ctx.save(); ctx.globalAlpha = fade; ctx.strokeStyle = col; ctx.lineWidth = a.action === 'heavy' ? 8 : 4; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(p.x + d[0] * 20, p.y + d[1] * 20); ctx.lineTo(p.x + d[0] * (20 + 40 * k), p.y + d[1] * (20 + 40 * k)); ctx.stroke(); ctx.restore();
+}
+
+function drawImpact(e, tau, res) {
+  const k = (tau - e.t) / .35;
+  if (k < 0 || k > 1) return;
+  ctx.save(); ctx.globalAlpha = 1 - k;
+  if (e.kind === 'hit' || e.kind === 'disrupted' || e.kind === 'guardbreak') {
+    const p = posAt(e.target, tau, res);
+    ctx.strokeStyle = e.kind === 'guardbreak' ? COLOR.block : '#d9342b'; ctx.lineWidth = 3;
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4 + .3, r0 = 14 + 20 * k, r1 = r0 + 10;
+      ctx.beginPath(); ctx.moveTo(p.x + Math.cos(a) * r0, p.y + Math.sin(a) * r0); ctx.lineTo(p.x + Math.cos(a) * r1, p.y + Math.sin(a) * r1); ctx.stroke();
+    }
+    if (e.kind === 'guardbreak') { // shield shards
+      ctx.fillStyle = COLOR.block;
+      for (let i = 0; i < 6; i++) { const a = i * 1.05, r = 26 + 40 * k; ctx.fillRect(p.x + Math.cos(a) * r - 3, p.y + Math.sin(a) * r - 3, 6, 6); }
+    }
+  }
+  if (e.kind === 'blocked') {
+    const p = posAt(e.target, tau, res), d = DIRS[res.acts.find((a) => a.id === e.target).dir];
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(p.x + d[0] * 31, p.y + d[1] * 31, 10 + 10 * k, 0, Math.PI * 2); ctx.fill();
+  }
+  if (e.kind === 'clash') {
+    const a = posAt(e.actor, tau, res), b = posAt(e.target, tau, res), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    ctx.strokeStyle = '#e09400'; ctx.lineWidth = 3;
+    for (let i = 0; i < 10; i++) { const g = i * .63, r = 6 + 22 * k; ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx + Math.cos(g) * r, my + Math.sin(g) * r); ctx.stroke(); }
+  }
+  if (e.kind === 'whiff') {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(cx(e.at), cy(e.at), 14 + 12 * k, -2.4, -.7); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/* ============================================================================
+ * Plan display: one timer, shown with the Plan (shared by every variant).
+ * ==========================================================================*/
+function drawPlan(ct) {
+  const dl = deadlineMs();
+  const shown = G.locked ? G.lockedPlan : G.plan;
+  $('planBox').classList.toggle('locked', G.locked);
+  $('planWhat').textContent = G.locked
+    ? `Locked: ${planText(G.lockedPlan)}${EXCHANGES[G.ex].free ? ` · next: ${planText(G.plan)}` : ''}`
+    : `Plan: ${planText(shown)}`;
+  $('planFill').style.width = `${100 * Math.min(ct, dl) / CYCLE_MS}%`;
+  $('planLock').style.width = `${100 * (CYCLE_MS - dl) / CYCLE_MS}%`;
+}
+
+/** Words over fighters never overlap: each one, in Speed order, moves up until it fits. */
+function placeAll(list) {
+  const placed = [];
+  for (const it of list) {
+    const w = it.el.offsetWidth, h = it.el.offsetHeight;
+    let x = it.x - w / 2, y = it.y - h;
+    while (placed.some((r) => x < r.x + r.w + 2 && x + w + 2 > r.x && y < r.y + r.h + 2 && y + h + 2 > r.y)) y -= 4;
+    placed.push({ x, y, w, h });
+    it.el.style.transform = `translate(${x}px, ${y}px) scale(${it.scale || 1})`;
+  }
+}
+
+/* ============================================================================
+ * Variant 0: today, roughly. Four channels, words when each blow lands,
+ * Stagger as a decimal, frame data on the dock.
+ * ==========================================================================*/
+const V0 = {
+  name:'0 · Today, roughly (for comparison)',
+  questions:`<p>A rough copy of today's channels, to compare against. It breaks ADR 0010 on purpose: words appear when each blow lands, not at once.</p>
+    <ul class="qs"><li>Which of the four channels (overhead notification, Combat Badge, damage text, ticker) do you actually read?</li>
+    <li>Can you tell from <i>Stagger 0.15s</i> what it will do to your next Action?</li></ul>`,
+  mount() {
+    $('hud').innerHTML = `<div class="t-dock">${['fast', 'heavy', 'block'].map((k) => `<div class="tk" data-k="${k}"><b><kbd>${SPEC[k].key}</kbd> ${SPEC[k].name}</b><br>
+      <span class="muted">Wind-up ${SPEC[k].wind}s · Execute ${SPEC[k].exec}s${SPEC[k].dmg ? ` · ${SPEC[k].dmg} dmg` : ''}</span></div>`).join('')}</div>
+      <div class="t-ticker" id="ticker"></div>`;
+    $('planExtra').textContent = '';
+  },
+  outcome(res) {
+    const ov = $('overlay'); ov.innerHTML = '';
+    this.items = [];
+    for (const e of res.events) {
+      if (!e.word) continue;
+      const who = e.on[0];
+      const badge = document.createElement('div'); badge.className = 't-badge';
+      badge.textContent = { HIT:'💥 HIT', BLOCKED:'🛡️ BLOCKED', WHIFF:'💨 WHIFF', CLASH:'⚔️ CLASH!', DISRUPTED:'⚠️ DISRUPTED', 'GUARD BREAK':'🔨 GUARD BREAK', BOUNCE:'BOUNCE', DEFEATED:'☠ DEFEATED' }[e.word];
+      const note = document.createElement('div'); note.className = 't-note'; note.textContent = sentence(e, res);
+      ov.append(badge, note);
+      this.items.push({ e, who, el:badge, life:1.1, dy:-62 }, { e, who, el:note, life:1.8, dy:-88, big:true });
+      if (e.dmg) { const dm = document.createElement('div'); dm.className = 't-dmg'; dm.textContent = `-${e.dmg}`; ov.append(dm); this.items.push({ e, who:e.target, el:dm, life:.8, dy:-40, rise:true }); }
+      const tk = document.createElement('div'); tk.textContent = `[${sec(e.t)}] ${sentence(e, res)}`;
+      $('ticker').prepend(tk);
+    }
+    while ($('ticker').children.length > 30) $('ticker').lastChild.remove();
+    this.stags = Object.keys(res.before).map((id) => {
+      const el = document.createElement('div'); el.className = 't-stag'; ov.append(el); return { id, el };
+    });
+  },
+  frame(tau, res) {
+    for (const it of this.items) {
+      const k = (tau - it.e.t) / it.life;
+      const p = posAt(it.who, tau, res);
+      it.el.style.opacity = k < 0 || k > 1 ? 0 : 1 - k * k;
+      it.x = p.x; it.y = p.y + it.dy + 20 - (it.rise ? 30 * clamp01(k) : 0);
+    }
+    placeAll(this.items.filter((it) => it.el.style.opacity > 0));
+    for (const s of this.stags) {
+      const p = posAt(s.id, tau, res);
+      const v = tau >= .8 ? res.after[s.id].stagger : res.before[s.id].stagger;
+      s.el.textContent = v ? `Stagger: ${v.toFixed(2)}` : '';
+      s.el.style.transform = `translate(${p.x - s.el.offsetWidth / 2}px, ${p.y + 31}px)`;
+    }
+  },
+};
+
+/* ============================================================================
+ * Variant A: the badge says why. One channel, on the fighters: each Combat
+ * Badge carries the word, the damage, the cause and its order in Speed.
+ * Stagger is an intent icon over the fighter. The dock teaches the triangle.
+ * ==========================================================================*/
+const BADGE_BG = { HIT:'#d9342b', DISRUPTED:'#e09400', BLOCKED:'#0d9488', 'GUARD BREAK':'#7c2d12', WHIFF:'#64748b', BOUNCE:'#64748b', CLASH:'#475063', DEFEATED:'#111' };
+const VA = {
+  name:'A · The badge says why (on the fighters)',
+  questions:`<p>One channel. Each Combat Badge sits on whoever lost that blow, and says the cause under the word. Numbers give the Speed order; each badge pops when its blow lands. Stagger is an hourglass with 1–3 pips for the next Combat Cycle.</p>
+    <ul class="qs"><li>Can you read every badge in “Three at once” before you have to plan? Is the cause line read, or skipped?</li>
+    <li>Is “the badge sits on who lost” a rule you'd pick up without being told?</li>
+    <li>Do the ①②③ numbers plus the pop tell you the order, or do you need the slow-motion?</li>
+    <li>Does the hourglass say “you'll be late” better than 0.15s? Are 3 levels right?</li>
+    <li>Is <i>beats X · loses to Y</i> on the dock enough to learn the triangle?</li></ul>`,
+  mount() {
+    $('hud').innerHTML = `<div class="a-dock" id="aDock">${['fast', 'heavy', 'block'].map((k) => `<div class="key" data-k="${k}">
+      <div class="t"><kbd>${SPEC[k].key}</kbd>${SPEC[k].name}</div>
+      <div class="r">beats <b>${SPEC[BEATS[k]].name}</b> · loses to <b>${SPEC[LOSES[k]].name}</b></div></div>`).join('')}</div>
+      <div class="a-steps"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Step · press the same Action key again to drop back to Step · <kbd>Space</kbd> Cancel to Hold</div>`;
+    $('planExtra').textContent = '';
+  },
+  outcome(res) {
+    const ov = $('overlay'); ov.innerHTML = '';
+    this.items = []; this.flashes = [];
+    const perFighter = {};
+    for (const e of res.words) {
+      const v = verdict(e);
+      const anchors = e.kind === 'clash' ? ['mid'] : e.on;
+      for (const who of anchors) {
+        const el = document.createElement('div'); el.className = `a-badge ${vClass(v)}`;
+        const c = causeShort(e, res);
+        el.innerHTML = `<span class="w" style="background:${BADGE_BG[e.word]}"><span class="n">${e.ord}</span>${e.word}${e.dmg ? ` <span class="d">−${e.dmg}</span>` : ''}</span>${c ? `<span class="c">${c}</span>` : ''}`;
+        ov.append(el);
+        const slot = perFighter[who] = (perFighter[who] || 0) + 1;
+        this.items.push({ e, who, el, slot });
+      }
+      const edge = triangleEdge(e, res);
+      if (edge) this.flashes.push({ t:e.t, k:edge[0] });
+    }
+    this.stags = Object.keys(res.after).filter((id) => res.after[id].stagger > 0).map((id) => {
+      const el = document.createElement('div'); el.className = 'a-stag';
+      const n = pips(res.after[id].stagger);
+      el.innerHTML = `⏳ ${[1, 2, 3].map((i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')} late`;
+      el.title = staggerWhy(id, res);
+      ov.append(el); return { id, el };
+    });
+  },
+  frame(tau, res) {
+    for (const it of this.items) {
+      let p;
+      if (it.who === 'mid') { const a = posAt(it.e.actor, tau, res), b = posAt(it.e.target, tau, res); p = { x:(a.x + b.x) / 2, y:(a.y + b.y) / 2 }; }
+      else p = posAt(it.who, tau, res);
+      const pop = tau >= it.e.t && tau < it.e.t + .25 ? 1 + .25 * Math.sin((tau - it.e.t) / .25 * Math.PI) : 1;
+      it.el.style.opacity = 1 - clamp01((tau - 1.6) / .3);
+      it.x = p.x; it.y = p.y - 32; it.scale = pop;
+    }
+    placeAll(this.items);
+    for (const s of this.stags) {
+      const p = posAt(s.id, tau, res);
+      s.el.style.transform = `translate(${p.x - s.el.offsetWidth / 2}px, ${p.y + 32}px)`;
+    }
+    const dock = $('aDock');
+    if (!dock) return;
+    for (const key of dock.children) {
+      const k = key.dataset.k;
+      key.classList.toggle('sel', G.plan.action === k);
+      key.classList.toggle('flash', this.flashes.some((f) => f.k === k && tau >= f.t && tau < f.t + .6));
+    }
+  },
+};
+
+/* ============================================================================
+ * Variant B: the verdict line. Nothing but numbered dots over the fighters;
+ * one card next to the Plan reads the exchange as sentences in Speed order,
+ * with a headline. A standing counter triangle lights the edge that decided it.
+ * ==========================================================================*/
+const VB = {
+  name:'B · Verdict line + the triangle (one panel)',
+  questions:`<p>The board stays clean: only numbered dots, green if the blow went your way. One panel next to your Plan reads the whole exchange as sentences in Speed order, under a one-word headline. The counter triangle is always on screen and lights the edge that decided the exchange; your Plan's node is outlined.</p>
+    <ul class="qs"><li>Is looking down at the panel fast enough, or do you want the words on the fighters?</li>
+    <li>Is the headline (WON / LOST / EVEN) right, or does it hide the detail that matters?</li>
+    <li>Does a triangle that's always on screen teach better than words on the keys (A) or Speeds (C)? Does it get ignored after a few Rounds?</li>
+    <li>Stagger lives in your Plan display as LATE plus pips. Is that where you look while planning?</li></ul>`,
+  mount() {
+    $('hud').innerHTML = `<div class="b-wrap"><div class="b-card" id="bCard"></div>
+      <div><svg class="b-tri" id="bTri" width="190" height="150" viewBox="0 0 190 150"></svg><div class="b-tri-cap" id="bCap"></div></div></div>`;
+  },
+  outcome(res) {
+    const ov = $('overlay'); ov.innerHTML = '';
+    this.marks = [];
+    const words = res.words;
+    const score = words.reduce((s, e) => s + verdict(e) * (e.dmg || 10), 0); // damage weighs more than a word
+    const head = !words.length ? ['Nothing happened', 'neutral'] : score > 0 ? ['WON the exchange', 'good'] : score < 0 ? ['LOST the exchange', 'bad'] : ['EVEN', 'neutral'];
+    const main = words.find((e) => triangleEdge(e, res)) || words.find((e) => e.kind === 'disrupted') || words[0];
+    $('bCard').innerHTML = `<div class="head ${head[1]}">${head[0]}${main ? ` <span style="font-size:13px;color:var(--muted)">· ${main.word}</span>` : ''}</div>` +
+      words.map((e) => `<div class="b-line" data-t="${e.t}"><span class="n ${vClass(verdict(e))}">${e.ord}</span>
+        <span class="w">${e.word}${e.dmg ? ` −${e.dmg}` : ''}</span><span class="s">${sentence(e, res)}</span><span class="tm">${sec(e.t)}</span></div>`).join('') +
+      this.nextLine(res);
+    for (const e of words) {
+      const el = document.createElement('div'); el.className = `b-mark ${vClass(verdict(e))}`; el.textContent = e.ord;
+      ov.append(el); this.marks.push({ e, el });
+    }
+    this.edges = words.map((e) => ({ edge:triangleEdge(e, res), v:verdict(e) })).filter((x) => x.edge);
+    this.drawTri();
+  },
+  nextLine(res) {
+    const late = Object.keys(res.after).filter((id) => res.after[id].stagger > 0);
+    if (!late.length) return `<div class="b-next">Next Combat Cycle: nobody is late.</div>`;
+    return `<div class="b-next">Next Combat Cycle: ${late.map((id) => `<span class="b-late">LATE</span> ${nm(id)} (${staggerWhy(id, res)})`).join(' · ')}. Late only loses the same Action against the same Action; the right counter still wins.</div>`;
+  },
+  drawTri() {
+    const N = { fast:[95, 22], heavy:[160, 120], block:[30, 120] };
+    const sel = G.plan.action;
+    const edges = [['fast', 'heavy'], ['heavy', 'block'], ['block', 'fast']];
+    let svg = `<defs>${['#c9ced9', '#1e8e3e', '#c5221f', '#475063'].map((c, i) => `<marker id="ar${i}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`).join('')}</defs>`;
+    for (const [w, l] of edges) {
+      const lit = (this.edges || []).find((x) => x.edge[0] === w);
+      const ci = lit ? (lit.v > 0 ? 1 : lit.v < 0 ? 2 : 3) : 0;
+      const col = ['#c9ced9', '#1e8e3e', '#c5221f', '#475063'][ci];
+      const [x1, y1] = N[w], [x2, y2] = N[l];
+      const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy), ux = dx / len, uy = dy / len;
+      svg += `<line x1="${x1 + ux * 26}" y1="${y1 + uy * 26}" x2="${x2 - ux * 26}" y2="${y2 - uy * 26}" stroke="${col}" stroke-width="${lit ? 4 : 2}" marker-end="url(#ar${ci})"/>`;
+      svg += `<text x="${(x1 + x2) / 2 + uy * 12}" y="${(y1 + y2) / 2 - ux * 12 + 4}" text-anchor="middle" fill="${lit ? col : '#9aa1b1'}">beats</text>`;
+    }
+    for (const k of ['fast', 'heavy', 'block']) {
+      const [x, y] = N[k];
+      svg += `<circle cx="${x}" cy="${y}" r="22" fill="${COLOR[k]}" stroke="${sel === k ? '#1d2330' : '#fff'}" stroke-width="${sel === k ? 4 : 2}"/>
+        <text x="${x}" y="${y - 2}" text-anchor="middle" fill="#fff">${SPEC[k].key}</text>
+        <text x="${x}" y="${y + 11}" text-anchor="middle" fill="#fff" style="font-size:9px">${k === 'fast' ? 'Fast' : k === 'heavy' ? 'Heavy' : 'Block'}</text>`;
+    }
+    $('bTri').innerHTML = svg;
+    $('bCap').innerHTML = SPEC[sel] && BEATS[sel]
+      ? `Your Plan: <b>${SPEC[sel].name}</b><br>beats ${SPEC[BEATS[sel]].name} · loses to ${SPEC[LOSES[sel]].name}`
+      : '<span class="muted">Press U, I or O: the triangle shows what it beats.</span>';
+    this.drawnSel = sel;
+  },
+  frame(tau, res) {
+    for (const m of this.marks) {
+      const who = m.e.kind === 'clash' ? null : m.e.on[0];
+      let p;
+      if (!who) { const a = posAt(m.e.actor, tau, res), b = posAt(m.e.target, tau, res); p = { x:(a.x + b.x) / 2, y:(a.y + b.y) / 2 }; }
+      else p = posAt(who, tau, res);
+      const pop = tau >= m.e.t && tau < m.e.t + .25 ? 1.35 : 1;
+      m.el.style.transform = `translate(${p.x - 11}px, ${p.y - 58}px) scale(${pop})`;
+    }
+    for (const line of document.querySelectorAll('.b-line')) {
+      const t = Number(line.dataset.t);
+      line.classList.toggle('now', tau >= t && tau < t + .3);
+    }
+    if (this.drawnSel !== G.plan.action) this.drawTri();
+    const st = res.after.you.stagger;
+    $('planExtra').innerHTML = st > 0 ? `<span class="b-late">LATE</span> ${'▮'.repeat(pips(st))}${'▯'.repeat(3 - pips(st))}` : '';
+  },
+};
+
+/* ============================================================================
+ * Variant C: the Speed ribbon. The exchange drawn as lanes on a Speed axis:
+ * Stagger is the hatched delay before an Action, every word sits at its time,
+ * all at once, and a playhead sweeps along with the animation. Small words
+ * over the fighters. The dock shows each Action's Speed on the same axis.
+ * ==========================================================================*/
+const RIB = { x0:92, x1:568, tMax:.8, lane:30 };
+const rx = (t) => RIB.x0 + (RIB.x1 - RIB.x0) * t / RIB.tMax;
+const VC = {
+  name:'C · Speed ribbon (when, not just what)',
+  questions:`<p>The exchange as lanes on a Speed axis. Every Combat Badge appears at once, placed at the moment it happened, so the order is read left to right; the playhead ties it to the animation. Stagger is the hatched delay that pushes an Action right. The last lane shows your next Combat Cycle: your Stagger and your current Plan, so you see “late” before it costs you.</p>
+    <ul class="qs"><li>Does the ribbon make “Stagger decides” and “Whiff” obvious, in a way the words don't?</li>
+    <li>Is it too much to read in 1.74s? Would you only look at it after a loss?</li>
+    <li>Do the Speeds on the dock teach the triangle, or does this bring the frame data back?</li>
+    <li>Over the fighters there's only the word. Is that enough when the ribbon has the rest?</li></ul>`,
+  mount() {
+    $('hud').innerHTML = `<svg class="c-rib" id="cRib" width="578" height="120"></svg>
+      <div class="c-dock" id="cDock">${['fast', 'heavy', 'block'].map((k) => `<div class="key" data-k="${k}">
+        <b><kbd>${SPEC[k].key}</kbd> ${SPEC[k].name}</b> <span class="muted">at ${sec(SPEC[k].speed)}</span>
+        <div class="mini"><div style="width:${100 * SPEC[k].speed / RIB.tMax}%;background:${COLOR[k]}"></div></div>
+        beats <b>${SPEC[BEATS[k]].name}</b> · loses to <b>${SPEC[LOSES[k]].name}</b></div>`).join('')}</div>`;
+    $('planExtra').textContent = '';
+  },
+  outcome(res) {
+    const ov = $('overlay'); ov.innerHTML = '';
+    this.items = [];
+    for (const e of res.words) {
+      for (const who of e.kind === 'clash' ? ['mid'] : e.on) {
+        const el = document.createElement('div'); el.className = 'c-word'; el.style.background = BADGE_BG[e.word];
+        el.textContent = e.word; ov.append(el); this.items.push({ e, who, el });
+      }
+    }
+    this.drawRibbon(res);
+  },
+  drawRibbon(res) {
+    const ids = Object.keys(res.before);
+    const h = 22 + (ids.length + 1) * RIB.lane + 8;
+    const svg = $('cRib'); svg.setAttribute('height', h);
+    let s = `<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#eef0f5"/><line x1="0" y1="0" x2="0" y2="6" stroke="#475063" stroke-width="2.5"/></pattern></defs>`;
+    for (let t = 0; t <= RIB.tMax + 1e-9; t += .1) {
+      s += `<line x1="${rx(t)}" y1="14" x2="${rx(t)}" y2="${h - 4}" stroke="#eef0f5"/><text x="${rx(t)}" y="11" text-anchor="middle" style="font-size:10px;fill:#9aa1b1">${t.toFixed(1)}s</text>`;
+    }
+    const lane = (i) => 20 + i * RIB.lane;
+    ids.forEach((id, i) => {
+      const y = lane(i), a = res.acts.find((q) => q.id === id);
+      s += `<text class="lbl" x="4" y="${y + 13}" fill="${FCOLOR[id]}" style="fill:${FCOLOR[id]}">${nm(id)}</text><text x="4" y="${y + 25}" style="font-size:10px">${planText(res.plans[id])}</text>`;
+      if (!a) { s += `<text x="${rx(0) + 4}" y="${y + 17}" style="fill:#9aa1b1">Hold</text>`; return; }
+      if (a.stag > 0) s += `<rect x="${rx(0)}" y="${y + 6}" width="${rx(a.stag) - rx(0)}" height="14" fill="url(#hatch)"/><text x="${rx(a.stag / 2)}" y="${y + 4}" text-anchor="middle" style="font-size:9px">Stagger</text>`;
+      const start = a.action === 'block' ? .05 : a.stag;
+      const end = a.disruptedAt !== undefined ? a.disruptedAt : a.t;
+      s += `<rect x="${rx(start)}" y="${y + 8}" width="${Math.max(2, rx(end) - rx(start))}" height="10" rx="3" fill="${COLOR[a.action]}"/>`;
+      if (a.action === 'block' && a.outcome !== 'broken') s += `<line x1="${rx(a.t)}" y1="${y + 13}" x2="${rx(.75)}" y2="${y + 13}" stroke="${COLOR.block}" stroke-width="3" stroke-dasharray="${a.outcome === 'whiff' ? '3 3' : ''}"/>`;
+      if (a.disruptedAt !== undefined) {
+        s += `<rect x="${rx(end)}" y="${y + 8}" width="${rx(a.t) - rx(end)}" height="10" rx="3" fill="none" stroke="${COLOR[a.action]}" stroke-dasharray="3 2"/>`;
+        s += `<text x="${rx(end)}" y="${y + 18}" text-anchor="middle" style="font:800 14px system-ui;fill:#c5221f">✕</text>`;
+      }
+    });
+    // Every word at its time, at once.
+    for (const e of res.words) {
+      const who = e.kind === 'clash' ? e.actor : e.on[0];
+      const y = lane(ids.indexOf(who));
+      const label = `${e.word}${e.dmg ? ` −${e.dmg}` : ''}`;
+      const w = label.length * 6.6 + 10, x = Math.min(rx(e.t) + 3, RIB.x1 - w);
+      s += `<g><line x1="${rx(e.t)}" y1="${y + 2}" x2="${rx(e.t)}" y2="${y + 24}" stroke="#1d2330" stroke-width="1.5"/>
+        <rect x="${x}" y="${y + 13}" width="${w}" height="14" rx="3" fill="${BADGE_BG[e.word]}"/>
+        <text x="${x + 5}" y="${y + 24}" style="fill:#fff;font-weight:800;font-size:10px">${label}</text></g>`;
+      if (e.kind === 'clash') { const y2 = lane(ids.indexOf(e.target)); s += `<line x1="${rx(e.t)}" y1="${y + 24}" x2="${rx(e.t)}" y2="${y2 + 8}" stroke="#1d2330" stroke-width="1.5" stroke-dasharray="2 2"/>`; }
+    }
+    // Next Combat Cycle.
+    const yn = lane(ids.length);
+    s += `<line x1="0" y1="${yn - 2}" x2="578" y2="${yn - 2}" stroke="#c9ced9" stroke-dasharray="4 3"/>
+      <text class="lbl" x="4" y="${yn + 13}">Next cycle</text><g id="cNext"></g>`;
+    svg.innerHTML = s + `<line id="cHead" x1="0" y1="14" x2="0" y2="${h - 4}" stroke="#1d2330" stroke-width="2"/>`;
+    this.nextY = yn; this.res = res; this.drawnNext = null;
+  },
+  drawNext(res) {
+    const y = this.nextY, stag = res.after.you.stagger, p = G.plan;
+    let s = '';
+    if (stag > 0) s += `<rect x="${rx(0)}" y="${y + 6}" width="${rx(stag) - rx(0)}" height="14" fill="url(#hatch)"/>`;
+    if (p.action !== 'hold') {
+      const sp = SPEC[p.action], st = sp.staggers ? stag : 0, start = p.action === 'block' ? .05 : st, t = sp.speed + st;
+      s += `<rect x="${rx(start)}" y="${y + 8}" width="${rx(t) - rx(start)}" height="10" rx="3" fill="${COLOR[p.action]}" opacity=".55"/>
+        <text x="${rx(t) + 4}" y="${y + 17}">your ${sp.name} lands at ${sec(t)}${st > 0 ? ' (late)' : ''}</text>`;
+    } else s += `<text x="${rx(stag) + 4}" y="${y + 17}" style="fill:#9aa1b1">${stag > 0 ? 'you are Staggered; ' : ''}press U, I or O to see where your Plan lands</text>`;
+    const others = Object.keys(res.after).filter((id) => id !== 'you' && res.after[id].stagger > 0);
+    if (others.length) s += `<text x="${RIB.x1}" y="${y + 28}" text-anchor="end" style="font-size:10px;fill:#475063">${others.map((id) => `${nm(id)} late by ${sec(res.after[id].stagger)}`).join(' · ')} (Plans stay secret)</text>`;
+    $('cNext').innerHTML = s;
+  },
+  frame(tau, res) {
+    for (const it of this.items) {
+      let p;
+      if (it.who === 'mid') { const a = posAt(it.e.actor, tau, res), b = posAt(it.e.target, tau, res); p = { x:(a.x + b.x) / 2, y:(a.y + b.y) / 2 }; }
+      else p = posAt(it.who, tau, res);
+      it.el.style.opacity = 1 - clamp01((tau - 1.6) / .3);
+      it.x = p.x; it.y = p.y - 32;
+    }
+    placeAll(this.items);
+    const head = $('cHead');
+    if (head) { const x = rx(Math.min(tau, RIB.tMax)); head.setAttribute('x1', x); head.setAttribute('x2', x); head.style.opacity = tau > RIB.tMax ? .15 : 1; }
+    const key = `${G.plan.action}|${G.plan.dir}`;
+    if (this.drawnNext !== key) { this.drawnNext = key; this.drawNext(res); }
+    const dock = $('cDock');
+    if (dock) for (const k of dock.children) k.classList.toggle('sel', G.plan.action === k.dataset.k);
+  },
+};
+
+/* ============================================================================
+ * The page: variant switcher, exchange list, input, state panel.
+ * ==========================================================================*/
+const VARIANTS = { 0:V0, A:VA, B:VB, C:VC };
+const ORDER = ['A', 'B', 'C', '0'];
+const V = () => VARIANTS[G.variant];
+
+function setVariant(v, push = true) {
+  G.variant = VARIANTS[v] ? v : 'A';
+  $('vLabel').textContent = V().name;
+  $('qTitle').textContent = `React to: ${V().name}`;
+  $('qBody').innerHTML = V().questions;
+  $('overlay').innerHTML = '';
+  V().mount();
+  if (G.res) V().outcome(G.res);
+  if (push) syncUrl();
+}
+function syncUrl() {
+  const u = new URL(location.href);
+  u.searchParams.set('variant', G.variant);
+  u.searchParams.set('ex', EXCHANGES[G.ex].key);
+  history.replaceState(null, '', u);
+}
+function stepVariant(d) { const i = ORDER.indexOf(G.variant); setVariant(ORDER[(i + d + ORDER.length) % ORDER.length]); }
+
+function selectEx(i, restart = true) {
+  G.ex = i;
+  for (const [j, b] of [...$('exlist').children].entries()) b.classList.toggle('on', j === i);
+  if (EXCHANGES[i].free) { G.free = null; G.plan = { action:'hold' }; }
+  syncUrl();
+  if (restart) { G.cycle = 0; startCycle(); }
+}
+
+function renderState() {
+  const res = G.res;
+  $('cycleNo').textContent = `(Combat Cycle ${G.cycle}${EXCHANGES[G.ex].free ? ', free play' : ''})`;
+  const rows = Object.keys(res.before).map((id) => {
+    const a = res.acts.find((q) => q.id === id);
+    return `<tr><td style="color:${FCOLOR[id]};font-weight:700">${nm(id)}</td><td>${planText(res.plans[id])}</td>
+      <td>${res.before[id].stagger ? sec(res.before[id].stagger) : '–'}</td><td>${a ? sec(a.t) : '–'}</td><td>${a ? a.outcome : '–'}</td>
+      <td>${res.before[id].hp} → ${res.after[id].hp}</td><td>${res.after[id].stagger ? sec(res.after[id].stagger) : '–'}</td></tr>`;
+  }).join('');
+  $('stateTable').innerHTML = `<table class="state"><tr><th>Fighter</th><th>Plan</th><th>Stagger in</th><th>Speed</th><th>Outcome</th><th>Health</th><th>Stagger out</th></tr>${rows}</table>`;
+  $('eventLog').innerHTML = res.events.filter((e) => e.kind !== 'guard').map((e) =>
+    `<div>${sec(e.t)} ${e.word ? `<b>${e.word}</b>` : e.kind}${e.ord ? ` (#${e.ord})` : ''} · ${e.word ? sentence(e, res) : `${nm(e.actor)} ${e.kind === 'move' ? 'Stepped' : e.kind}`}</div>`).join('') || '<div>Nothing happened.</div>';
+}
+
+// Input, as in the game: WASD picks the direction, U/I/O the Action, the same key again drops back to Step.
+const facingNow = () => (G.res ? G.res.after.you.facing : 'E');
+document.addEventListener('keydown', (ev) => {
+  if (ev.target.closest && ev.target.closest('select,input')) return;
+  const k = ev.key.toLowerCase();
+  if (ev.key === 'ArrowLeft') { stepVariant(-1); ev.preventDefault(); return; }
+  if (ev.key === 'ArrowRight') { stepVariant(1); ev.preventDefault(); return; }
+  if (k === '[') { selectEx((G.ex - 1 + EXCHANGES.length) % EXCHANGES.length); return; }
+  if (k === ']') { selectEx((G.ex + 1) % EXCHANGES.length); return; }
+  const dirs = { w:'N', a:'W', s:'S', d:'E' }, acts = { u:'fast', i:'heavy', o:'block' };
+  if (dirs[k]) {
+    const cur = G.plan;
+    G.plan = cur.action === 'hold' || cur.action === 'step' ? P('step', dirs[k]) : P(cur.action, dirs[k]);
+  } else if (acts[k]) {
+    const cur = G.plan, dir = cur.dir || facingNow();
+    G.plan = cur.action === acts[k] ? P('step', dir) : P(acts[k], dir);
+  } else if (k === ' ' || k === 'escape') { G.plan = { action:'hold' }; ev.preventDefault(); }
+});
+
+$('prevV').onclick = () => stepVariant(-1);
+$('nextV').onclick = () => stepVariant(1);
+$('speed').onchange = () => { G.scale = Number($('speed').value); };
+$('pause').onclick = () => { G.paused = !G.paused; $('pause').textContent = G.paused ? 'Play' : 'Pause'; $('pause').classList.toggle('on', G.paused); };
+$('exlist').innerHTML = EXCHANGES.map((e, i) => `<button data-i="${i}">${e.title}<span class="k">${e.note}</span></button>`).join('');
+for (const b of $('exlist').children) b.onclick = () => selectEx(Number(b.dataset.i));
+
+const params = new URL(location.href).searchParams;
+const exIdx = Math.max(0, EXCHANGES.findIndex((e) => e.key === params.get('ex')));
+G.ex = exIdx;
+for (const [j, b] of [...$('exlist').children].entries()) b.classList.toggle('on', j === exIdx);
+setVariant(params.get('variant') || 'A', false);
+startCycle();
+syncUrl();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
