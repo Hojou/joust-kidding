@@ -307,7 +307,7 @@ const HOLD = () => ({ action: 'hold', dir: null });
 const isHold = (p) => !p || p.action === 'hold' || (p.action === 'step' && !p.dir);
 const copy = (o) => JSON.parse(JSON.stringify(o));
 
-const cfg = { beats: 4, rttMs: 20, jitterMs: 0, marginMs: 60, wordEarly: true, wordDelayMs: 100, playSpeed: 1, bot: 'mixed', sound: 'groove' };
+const cfg = { beats: 4, rttMs: 20, jitterMs: 0, marginMs: 60, wordEarly: true, wordDelayMs: 0, playSpeed: 1, bot: 'mixed', sound: 'groove' };
 const clockCfg = () => ({ cycleMs: cfg.beats * CycleClock.BEAT_MS, rttMs: cfg.rttMs, marginMs: cfg.marginMs });
 let G;
 
@@ -858,7 +858,7 @@ const SESSIONS = [
     text: 'The other fighter always Heavy Strikes with 0.25s Stagger, so its blow lands at 0.75s. Stand next to it. Compare the word arriving with the blow against the word first: how much time is left to decide once you can read what happened?',
     steps: [
       ['4 beats, word when the blow lands', { beats: 4, rttMs: 20, jitterMs: 0, bot: 'slowest', wordEarly: false, playSpeed: 1 }],
-      ['4 beats, word first', { wordEarly: true, wordDelayMs: 100 }],
+      ['4 beats, word first', { wordEarly: true, wordDelayMs: 0 }],
       ['3 beats, word first', { beats: 3 }],
       ['3 beats, word first, animation 1.5×', { playSpeed: 1.5 }],
     ],
