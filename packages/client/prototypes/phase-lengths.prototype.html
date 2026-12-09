@@ -70,7 +70,7 @@
         <div class="next small" id="planNext" style="margin-top:4px;color:var(--calm)">&nbsp;</div>
         <h2 style="margin-top:12px">This Combat Cycle on the beat grid</h2>
         <canvas id="strip" width="486" height="96"></canvas>
-        <div class="small muted" style="margin-top:4px">Grey lines are beats, dark lines are bar starts (4 beats). Orange is Planning, hatched is waiting on a lagging player, grey is Resolution. Ticks mark when each exchange lands; the green bracket is the time left to read the last one.</div>
+        <div class="small muted" style="margin-top:4px">Grey lines are beats, dark lines are bar starts (4 beats). Orange is Planning, hatched is waiting on a lagging player, grey is Resolution. Ticks mark when each blow lands; with word first, a triangle marks when the word appears and the faint tick when the blow lands. The bracket is the time left to read the last word.</div>
       </div>
       <div class="card">
         <h2>What just happened</h2>
@@ -109,6 +109,21 @@
               <option value="idle">stands still</option>
             </select>
           </label>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="wordEarly"> Show the outcome word as Resolution starts, while the blow plays out</label>
+          <label>after <input type="range" id="wordDelay" min="0" max="300" step="50" value="100" style="width:100px"> <b id="wordDelayOut"></b></label>
+        </div>
+        <div class="row">
+          <label>Play the exchange at
+            <select id="playSpeed">
+              <option value="1">1× (the real Speeds)</option>
+              <option value="1.25">1.25×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2×</option>
+            </select>
+          </label>
+          <span class="small muted">Only the animation is faster. Who wins doesn't change.</span>
         </div>
         <div class="row">
           <label>Sound
@@ -308,7 +323,7 @@ const CELL = 62;
 const KEYS = { w: ['dir', 'N'], a: ['dir', 'W'], s: ['dir', 'S'], d: ['dir', 'E'], u: ['act', 'fast'], i: ['act', 'heavy'], o: ['act', 'block'] };
 const LATE_WINDOW_MS = 300;
 
-const cfg = { planMs: 2000, resMs: 1000, graceMs: 0, policy: 'stretch', bot: 'mixed', sound: 'groove' };
+const cfg = { planMs: 2000, resMs: 1000, graceMs: 0, policy: 'stretch', bot: 'mixed', sound: 'groove', wordEarly: false, wordDelayMs: 100, playSpeed: 1 };
 let G; // game state
 
 function freshFighters() {
@@ -329,8 +344,8 @@ function reset() {
     plan: { action: 'hold', dir: null }, next: null,
     heldDirs: [], heldActs: [], repeatStopped: false,
     result: null, botPlan: null,
-    lastChangeAt: null, stats: { cycles: 0, late: 0, idle: 0, planUse: [], margins: [] },
-    lastMargin: null, flashUntil: 0, roundOver: false, resetFighters: false, realign: false,
+    lastChangeAt: null, stats: { cycles: 0, late: 0, idle: 0, cut: 0, planUse: [], margins: [] },
+    lastMargin: null, lastCut: null, flashUntil: 0, roundOver: false, resetFighters: false, realign: false,
     scheduledBeat: -1,
   };
   startCycle(now);
@@ -376,17 +391,27 @@ function endPlanning() {
   if (cfg.bot === 'slowest') G.fighters.bot.stagger = 0.25;
   const before = JSON.parse(JSON.stringify(G.fighters));
   const r = Combat.resolve(G.fighters, { you: G.plan, bot: G.botPlan });
-  G.result = { before, ...r, start: s.resStart };
-  const lastT = r.events.filter((e) => e.word).reduce((m, e) => Math.max(m, e.t), 0);
-  const lastLand = r.acts.length ? Math.max(lastT, ...r.events.map((e) => e.t)) : 0;
-  const margin = Math.round(s.resEnd - (s.resStart + lastLand * 1000));
+  const speed = cfg.playSpeed;
+  for (const e of r.events) {
+    e.landAt = e.t / speed;
+    e.showAt = cfg.wordEarly ? cfg.wordDelayMs / 1000 : e.landAt;
+  }
+  G.result = { before, ...r, start: s.resStart, speed, early: cfg.wordEarly };
+  // Time to read is counted from when the last thing to read appears: the last word,
+  // or the last movement when nothing has a word.
+  const readFrom = r.events.reduce((m, e) => Math.max(m, e.word ? e.showAt : e.landAt), 0);
+  const lastLand = r.events.reduce((m, e) => Math.max(m, e.landAt), 0);
+  const margin = Math.round(s.resEnd - (s.resStart + readFrom * 1000));
   G.lastMargin = r.events.length ? margin : null;
+  G.lastCut = r.events.length ? Math.round(s.resStart + lastLand * 1000 - s.resEnd) : null;
   if (G.lastMargin !== null) G.stats.margins.push(margin);
-  for (const e of r.events) if (e.word) scheduleCue(s.resStart + e.t * 1000, e.kind);
+  if (G.lastCut !== null && G.lastCut > 0) G.stats.cut++;
+  for (const e of r.events) if (e.word && s.resStart + e.landAt * 1000 <= s.resEnd) scheduleCue(s.resStart + e.landAt * 1000, e.kind);
   scheduleCue(s.resEnd, 'urgent'); // the next Planning Phase's "your move" cue, scheduled ahead
   const words = r.events.filter((e) => e.word).map((e) => `${e.word} @${e.t.toFixed(2)}s`).join(', ') || 'nothing landed';
   logLine(`Cycle ${G.cycle}: you ${Combat.fmt(G.plan)} (Stagger ${before.you.stagger}s) · them ${Combat.fmt(G.botPlan)} (Stagger ${before.bot.stagger}s) → ${words}` +
-    (G.lastMargin !== null ? ` · ${G.lastMargin}ms left to read` : ''));
+    (G.lastMargin !== null ? ` · ${G.lastMargin}ms left to read` : '') +
+    (G.lastCut > 0 ? ` · the blow was cut off ${G.lastCut}ms before it landed` : ''));
 }
 
 function startPlayback() { G.phase = 'resolution'; }
@@ -567,7 +592,8 @@ function fighterPos(id, tRes) {
 function draw(now) {
   const s = G.sched;
   const resolving = G.phase === 'resolution' || G.phase === 'waiting';
-  const tRes = G.phase === 'resolution' && G.result ? (now - G.result.start) / 1000 : null;
+  const tReal = G.phase === 'resolution' && G.result ? (now - G.result.start) / 1000 : null;
+  const tRes = tReal === null ? null : tReal * G.result.speed; // animation time, on the Speed timeline
   board.classList.toggle('urgent', now < G.flashUntil);
 
   bctx.clearRect(0, 0, board.width, board.height);
@@ -636,13 +662,13 @@ function draw(now) {
       bctx.globalAlpha = 1;
     }
   }
-  // Combat Badges: one loud word at the moment it lands, gone when Resolution ends.
-  if (tRes !== null) {
-    const shownWords = G.result.events.filter((e) => e.word && tRes >= e.t);
+  // Combat Badges: one loud word, when the blow lands or (word first) as Resolution starts.
+  if (tReal !== null) {
+    const shownWords = G.result.events.filter((e) => e.word && tReal >= e.showAt);
     shownWords.forEach((e, i) => {
       const left = (s.resEnd - now);
       bctx.globalAlpha = left < 150 ? Math.max(0, left / 150) : 1;
-      const pop = Math.min(1, (tRes - e.t) / 0.08);
+      const pop = Math.min(1, (tReal - e.showAt) / 0.08);
       bctx.font = `900 ${Math.round(18 + 8 * pop)}px system-ui`;
       bctx.textAlign = 'center';
       bctx.lineWidth = 5; bctx.strokeStyle = '#fff';
@@ -715,15 +741,30 @@ function drawStrip(now) {
   // Events.
   if (G.result) {
     sctx.textAlign = 'center';
-    let lastLand = null;
+    let lastLand = null, lastBlow = null;
+    const words = G.result.events.filter((e) => e.word);
     for (const e of G.result.events) {
-      const t = G.result.start + e.t * 1000;
+      const t = G.result.start + (e.word ? e.showAt : e.landAt) * 1000;
       if (lastLand === null || t > lastLand) lastLand = t;
-      if (!e.word) continue;
+      const b = G.result.start + e.landAt * 1000;
+      if (lastBlow === null || b > lastBlow) lastBlow = b;
+    }
+    words.forEach((e, i) => {
+      const land = G.result.start + e.landAt * 1000, show = G.result.start + e.showAt * 1000;
       sctx.strokeStyle = WORD_COLORS[e.word]; sctx.lineWidth = 3;
-      sctx.beginPath(); sctx.moveTo(x(t), 22); sctx.lineTo(x(t), 48); sctx.stroke();
+      if (G.result.early) {
+        sctx.globalAlpha = 0.35; sctx.beginPath(); sctx.moveTo(x(Math.min(land, s.resEnd)), 22); sctx.lineTo(x(Math.min(land, s.resEnd)), 48); sctx.stroke(); sctx.globalAlpha = 1;
+        sctx.beginPath(); sctx.moveTo(x(show), 22); sctx.lineTo(x(show) + 7, 30); sctx.lineTo(x(show), 38); sctx.closePath(); sctx.fillStyle = WORD_COLORS[e.word]; sctx.fill();
+      } else {
+        sctx.beginPath(); sctx.moveTo(x(land), 22); sctx.lineTo(x(land), 48); sctx.stroke();
+      }
       sctx.fillStyle = WORD_COLORS[e.word]; sctx.font = 'bold 10px system-ui';
-      sctx.fillText(e.word, x(t), 70);
+      sctx.fillText(e.word, x(show) + (G.result.early ? 24 : 0), 70 - (G.result.early ? i * 11 : 0));
+    });
+    if (lastBlow !== null && lastBlow > s.resEnd) {
+      sctx.fillStyle = '#d0342c'; sctx.font = 'bold 10px system-ui'; sctx.textAlign = 'right';
+      sctx.fillText(`blow cut off (${Math.round(lastBlow - s.resEnd)}ms short)`, x(s.resEnd) - 2, 46);
+      sctx.textAlign = 'center';
     }
     if (lastLand !== null) {
       const ok = s.resEnd - lastLand;
@@ -751,11 +792,13 @@ function renderState(now) {
   const rows = {
     'Phase': { waiting: 'Waiting on the lagging player', planning: 'Planning (your move)', resolution: 'Resolution' }[G.phase],
     'Combat Cycle': `#${G.cycle}: ${(s.cycleMs / 1000).toFixed(2)}s = ${beatsOf(s.cycleMs)}`,
+    'Outcome word': cfg.wordEarly ? `as Resolution starts (+${cfg.wordDelayMs}ms), animation ${cfg.playSpeed}×` : `when the blow lands, animation ${cfg.playSpeed}×`,
     'Planning started': off === 0 ? 'on the beat' : `${off}ms off the beat`,
     'Your Plan': Combat.fmt(G.plan),
     'Next cycle': G.next ? `${Combat.fmt(G.next)} (set during Resolution)` : heldPlan() ? `${Combat.fmt(heldPlan())} (held keys)` : 'Hold',
     'You / them': `${G.fighters.you.hp} HP, Stagger ${G.fighters.you.stagger}s / ${G.fighters.bot.hp} HP, Stagger ${G.fighters.bot.stagger}s`,
     'Time left to read, last cycle': G.lastMargin === null ? '–' : `${G.lastMargin}ms`,
+    'Blows cut off by the end of Resolution': `${st.cut} in ${st.cycles} cycles`,
     'Shortest read time so far': minMargin === null ? '–' : `${minMargin}ms`,
     'Late keys (just after the countdown)': `${st.late} in ${st.cycles} cycles`,
     'Planning used before your last change': avgUse === null ? '–' : `${avgUse}% on average`,
@@ -770,7 +813,7 @@ function renderState(now) {
       if (lastState[dd.dataset.k] !== undefined) { dd.classList.add('changed'); requestAnimationFrame(() => requestAnimationFrame(() => dd.classList.remove('changed'))); }
       lastState[dd.dataset.k] = v;
     }
-    dd.classList.toggle('bad', (dd.dataset.k.startsWith('Time left') && G.lastMargin !== null && G.lastMargin < 250) || (dd.dataset.k === 'Planning started' && off !== 0));
+    dd.classList.toggle('bad', (dd.dataset.k.startsWith('Blows cut') && st.cut > 0) || (dd.dataset.k.startsWith('Time left') && G.lastMargin !== null && G.lastMargin < 250) || (dd.dataset.k === 'Planning started' && off !== 0));
   }
 }
 
@@ -790,6 +833,8 @@ function syncControls() {
   $('graceOut').textContent = `${cfg.graceMs}ms`;
   document.querySelectorAll(`input[name=policy]`).forEach((r) => { r.checked = r.value === cfg.policy; });
   $('botMode').value = cfg.bot; $('sound').value = cfg.sound;
+  $('wordEarly').checked = cfg.wordEarly; $('wordDelay').value = cfg.wordDelayMs; $('playSpeed').value = String(cfg.playSpeed);
+  $('wordDelayOut').textContent = `${cfg.wordDelayMs}ms`;
   document.querySelectorAll('#presets button').forEach((b) => b.classList.toggle('on', b.dataset.plan == cfg.planMs && b.dataset.res == cfg.resMs));
 }
 function setCfg(patch, why) {
@@ -799,8 +844,8 @@ function setCfg(patch, why) {
   syncControls();
   if (botChanged) G.resetFighters = true;
   G.realign = true; // the Soundtrack restarts its phrase on the next Planning Phase
-  G.stats = { cycles: 0, late: 0, idle: 0, planUse: [], margins: [] };
-  if (why) logLine(`Timing → Planning ${cfg.planMs}ms, Resolution ${cfg.resMs}ms, grace ${cfg.graceMs}ms (${cfg.policy}), other fighter: ${cfg.bot}. From the next cycle.`);
+  G.stats = { cycles: 0, late: 0, idle: 0, cut: 0, planUse: [], margins: [] };
+  if (why) logLine(`Timing → Planning ${cfg.planMs}ms, Resolution ${cfg.resMs}ms, grace ${cfg.graceMs}ms (${cfg.policy}), other fighter: ${cfg.bot}, word ${cfg.wordEarly ? `first (+${cfg.wordDelayMs}ms)` : 'when the blow lands'}, animation ${cfg.playSpeed}×. From the next cycle.`);
   board.focus();
 }
 for (const p of PhaseTiming.PRESETS) {
@@ -818,6 +863,9 @@ $('resMs').oninput = () => setCfg({ resMs: +$('resMs').value });
 $('graceMs').oninput = () => setCfg({ graceMs: +$('graceMs').value });
 document.querySelectorAll('input[name=policy]').forEach((r) => (r.onchange = () => setCfg({ policy: r.value }, true)));
 $('botMode').onchange = () => setCfg({ bot: $('botMode').value }, true);
+$('wordEarly').onchange = () => setCfg({ wordEarly: $('wordEarly').checked }, true);
+$('wordDelay').oninput = () => setCfg({ wordDelayMs: +$('wordDelay').value });
+$('playSpeed').onchange = () => setCfg({ playSpeed: +$('playSpeed').value }, true);
 $('sound').onchange = () => { cfg.sound = $('sound').value; ensureAudio(); board.focus(); };
 $('btnPause').onclick = () => {
   G.paused = !G.paused;
@@ -839,7 +887,7 @@ const SESSIONS = [
     name: '1. On the beat?',
     text: 'Today’s lengths don’t sit on the beat, so the “your move” cue drifts against the music. Play today’s timing, then two whole-beat cycles. Listen: does Planning start where the music says “go”? Does a 6-beat cycle (1.5 bars) feel odd next to an 8-beat one (two bars)?',
     steps: [
-      ['Today: 2.5s + 1.3s, against a fighter', { planMs: 2500, resMs: 1300, graceMs: 0, bot: 'mixed', sound: 'groove' }],
+      ['Today: 2.5s + 1.3s, against a fighter', { planMs: 2500, resMs: 1300, graceMs: 0, bot: 'mixed', sound: 'groove', wordEarly: false, playSpeed: 1 }],
       ['4 + 2 beats (6-beat cycle)', { planMs: 2000, resMs: 1000 }],
       ['5 + 3 beats (8-beat cycle, two bars)', { planMs: 2500, resMs: 1500 }],
       ['6 + 2 beats (8-beat cycle, short Resolution)', { planMs: 3000, resMs: 1000 }],
@@ -893,6 +941,19 @@ const SESSIONS = [
       ['Grace 350ms: Resolution shrinks, the cycle stays on the beat', { policy: 'absorb' }],
       ['Same, with 3-beat Resolution', { resMs: 1500, policy: 'absorb' }],
       ['No lag, for comparison', { graceMs: 0 }],
+    ],
+  },
+  {
+    name: '7. Word first',
+    text: 'Show the outcome word as Resolution starts, and let the blow play out underneath it, so you read while it animates. Then Resolution can be shorter, which helps the cycles where everyone is just walking. Fight and walk at each step. Watch out: at 1×, a Staggered Heavy Strike lands at 0.75s, so a 1-beat Resolution cuts it off. The last fighting step plays the animation faster to fit.',
+    steps: [
+      ['Today’s way: word when the blow lands, 4 + 2 beats, fighting', { planMs: 2000, resMs: 1000, graceMs: 0, bot: 'mixed', wordEarly: false, playSpeed: 1 }],
+      ['Word first (after 100ms), 4 + 2 beats', { wordEarly: true, wordDelayMs: 100 }],
+      ['Word first, 4 + 1 beat, fighting', { resMs: 500 }],
+      ['Word first, 4 + 1 beat, against the slowest exchange', { bot: 'slowest' }],
+      ['Same, with the animation at 1.5×', { playSpeed: 1.5 }],
+      ['Word first, 4 + 1 beat, walking only', { bot: 'walker' }],
+      ['Word first, 3 + 1 beat, walking only', { planMs: 1500 }],
     ],
   },
 ];
