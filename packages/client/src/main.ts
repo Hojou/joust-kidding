@@ -23,6 +23,7 @@ import {
   formatActionSummary,
   getInputMode,
   InputMode,
+  InputResult,
   PlanningInputState,
 } from './inputState.js';
 import { NetworkManager } from './network.js';
@@ -91,6 +92,16 @@ class GameApp {
       onActionSelect: (actionId) => this.handleActionInput(actionId),
       onDirectionSelect: (dir) => this.handleDirectionInput(dir),
       onCancel: () => this.handleCancelInput(),
+      onKeyDown: (key) =>
+        this.applyInputResult(this.inputState.pressKey(key, this.currentInputMode())),
+      onKeyUp: (key) => {
+        this.inputState.releaseKey(key);
+        this.refreshQueuedPreview();
+      },
+      onKeysReleased: () => {
+        this.inputState.releaseAllKeys();
+        this.refreshQueuedPreview();
+      },
       onAddBot: (isDummy?: boolean) => {
         this.network.send({ type: 'add_bot', isDummy: isDummy ?? false });
       },
@@ -166,7 +177,7 @@ class GameApp {
   private updateBufferedTargetHighlight(): void {
     if (!this.myPlayerId || !this.canPreviewBufferedAction()) return;
 
-    const buffered = this.inputState.bufferedInput;
+    const buffered = this.inputState.nextInput;
     const myChar = this.characters.get(this.myPlayerId);
     if (!buffered || !myChar || !myChar.combatant.isAlive) {
       this.board.clearHighlight('player');
@@ -219,7 +230,14 @@ class GameApp {
   }
 
   private handleActionInput(actionId: string) {
-    const result = this.inputState.selectAction(actionId, this.currentInputMode());
+    this.applyInputResult(this.inputState.selectAction(actionId, this.currentInputMode()));
+  }
+
+  private handleDirectionInput(dir: Direction | undefined) {
+    this.applyInputResult(this.inputState.selectDirection(dir, this.currentInputMode()));
+  }
+
+  private applyInputResult(result: InputResult) {
     switch (result.kind) {
       case 'ignored':
         return;
@@ -236,21 +254,21 @@ class GameApp {
     }
   }
 
-  private handleDirectionInput(dir: Direction | undefined) {
-    const result = this.inputState.selectDirection(dir, this.currentInputMode());
-    switch (result.kind) {
-      case 'ignored':
-        return;
-      case 'planning':
-        this.hud.setAction(result.selection.action);
-        this.hud.setDirection(result.selection.direction);
-        this.updateTargetHighlight();
-        this.autoCommitAction();
-        return;
-      case 'buffered':
-        this.applyBufferedFeedback(result.buffer);
-        return;
+  /** While queuing the next cycle, shows what it will start with: a queued Plan or the held keys. */
+  private refreshQueuedPreview() {
+    if (this.currentInputMode() !== 'buffering') return;
+    const next = this.inputState.nextInput;
+    if (next) {
+      this.applyBufferedFeedback(next);
+      return;
     }
+    this.board.clearHighlight('player');
+    this.board.clearTargetTelegraph();
+    this.hud.resetSelection();
+    this.hud.setCommitted(
+      false,
+      this.isResolvingPhase ? 'RESOLVING — QUEUE NEXT' : 'LOCKED — QUEUE NEXT'
+    );
   }
 
   private handleCancelInput() {
@@ -404,7 +422,7 @@ class GameApp {
               }
             }
 
-            const buffered = this.inputState.bufferedInput;
+            const buffered = this.inputState.nextInput;
             if (buffered) {
               this.hud.setAction(buffered.action);
               this.hud.setDirection(buffered.direction);
@@ -1025,7 +1043,7 @@ class GameApp {
 
       if (this.currentPhase === 'planning' && remaining <= 0 && !this.inputLocked) {
         this.inputLocked = true;
-        if (!this.inputState.bufferedInput) {
+        if (!this.inputState.nextInput) {
           this.hud.setCommitted(false, 'LOCKED — QUEUE NEXT');
         }
       }

@@ -17,6 +17,31 @@ export type InputResult =
   | { kind: 'planning'; selection: SelectionSnapshot; choice: ActionChoice }
   | { kind: 'buffered'; buffer: BufferedInput; choice: ActionChoice };
 
+/** A key the player can hold down; held keys repeat into every new Planning Phase. */
+export type HeldKey =
+  | { kind: 'direction'; direction: Direction }
+  | { kind: 'action'; actionId: string };
+
+const KEY_LAYOUT: Readonly<Record<string, HeldKey>> = {
+  w: { kind: 'direction', direction: 'N' },
+  a: { kind: 'direction', direction: 'W' },
+  s: { kind: 'direction', direction: 'S' },
+  d: { kind: 'direction', direction: 'E' },
+  u: { kind: 'action', actionId: 'strike_fast' },
+  i: { kind: 'action', actionId: 'strike_heavy' },
+  o: { kind: 'action', actionId: 'block' },
+  // P is kept free for a 4th Action outside rock-paper-scissors.
+};
+
+/** WASD picks the direction, U/I/O the Action. `key` is a `KeyboardEvent.key`. */
+export function heldKeyFor(key: string): HeldKey | undefined {
+  return KEY_LAYOUT[key.toLowerCase()];
+}
+
+export function isCancelKey(key: string): boolean {
+  return key === ' ' || key === 'Escape';
+}
+
 export type CancelResult =
   | { kind: 'ignored' }
   | { kind: 'cancelled_planning' }
@@ -66,13 +91,19 @@ export function formatActionSummary(
 }
 
 /**
- * Owns the active Planning selection and the next-cycle buffered input so all input
- * sources (keyboard, mouse, HUD clicks, gamepad) stay consistent across phases.
+ * Owns the active Planning selection, the next-cycle buffered input and the held keys,
+ * so all input sources (keyboard, mouse, HUD clicks, gamepad) stay consistent across
+ * phases. Only the keyboard holds keys.
  */
 export class PlanningInputState {
   private selectedAction = 'step';
   private selectedDirection: Direction | undefined = undefined;
   private buffered: BufferedInput | null = null;
+  /** Held keys, oldest first; the latest-pressed of each kind wins. */
+  private heldDirections: Direction[] = [];
+  private heldActions: string[] = [];
+  /** Set by Cancel: held keys stop repeating until any key is pressed again. */
+  private repeatStopped = false;
 
   public get selection(): SelectionSnapshot {
     return { action: this.selectedAction, direction: this.selectedDirection };
@@ -84,6 +115,14 @@ export class PlanningInputState {
 
   public get currentChoice(): ActionChoice {
     return choiceFromSelection(this.selectedAction, this.selectedDirection);
+  }
+
+  /**
+   * What the next Planning Phase will start with: a Plan set during Resolution wins,
+   * otherwise the held keys build it. `null` means Hold.
+   */
+  public get nextInput(): BufferedInput | null {
+    return this.buffered ? { ...this.buffered } : this.heldInput();
   }
 
   public get bufferedChoice(): ActionChoice | null {
@@ -110,7 +149,7 @@ export class PlanningInputState {
       case 'buffering': {
         const next: BufferedInput = {
           action: actionId,
-          direction: this.buffered?.direction,
+          direction: (this.buffered ?? this.heldInput())?.direction,
         };
         this.buffered = next;
         return {
@@ -135,7 +174,7 @@ export class PlanningInputState {
         };
       case 'buffering': {
         const next: BufferedInput = {
-          action: this.buffered?.action ?? 'step',
+          action: (this.buffered ?? this.heldInput())?.action ?? 'step',
           direction,
         };
         this.buffered = next;
@@ -148,7 +187,43 @@ export class PlanningInputState {
     }
   }
 
+  /**
+   * A key went down. It counts as held until `releaseKey`. Pressing the selected
+   * Action's key again drops back to Step, and that key stops repeating.
+   */
+  public pressKey(key: HeldKey, mode: InputMode): InputResult {
+    this.repeatStopped = false;
+    if (key.kind === 'direction') {
+      this.heldDirections = [...without(this.heldDirections, key.direction), key.direction];
+      return this.selectDirection(key.direction, mode);
+    }
+    const selected =
+      mode === 'planning' ? this.selectedAction : mode === 'buffering' ? this.buffered?.action : undefined;
+    if (selected === key.actionId) {
+      this.heldActions = without(this.heldActions, key.actionId);
+      return this.selectAction('step', mode);
+    }
+    this.heldActions = [...without(this.heldActions, key.actionId), key.actionId];
+    return this.selectAction(key.actionId, mode);
+  }
+
+  /** A key came up. The current Plan never changes; the key only stops repeating. */
+  public releaseKey(key: HeldKey): void {
+    if (key.kind === 'direction') {
+      this.heldDirections = without(this.heldDirections, key.direction);
+    } else {
+      this.heldActions = without(this.heldActions, key.actionId);
+    }
+  }
+
+  /** The window lost focus, so no key-up events will arrive. */
+  public releaseAllKeys(): void {
+    this.heldDirections = [];
+    this.heldActions = [];
+  }
+
   public cancel(mode: InputMode): CancelResult {
+    if (mode !== 'disabled') this.repeatStopped = true;
     switch (mode) {
       case 'disabled':
         return { kind: 'ignored' };
@@ -169,12 +244,11 @@ export class PlanningInputState {
     selection: SelectionSnapshot;
     choice: ActionChoice;
   } {
-    this.selectedAction = 'step';
-    this.selectedDirection = undefined;
-    if (this.buffered) {
-      this.selectedAction = this.buffered.action;
-      this.selectedDirection = this.buffered.direction;
-      this.buffered = null;
+    const next = this.nextInput;
+    this.buffered = null;
+    this.selectedAction = next?.action ?? 'step';
+    this.selectedDirection = next?.direction;
+    if (next) {
       return {
         flushed: true,
         selection: this.selection,
@@ -192,9 +266,23 @@ export class PlanningInputState {
     this.buffered = null;
   }
 
+  /** Clears every Plan. Held keys stay held: they mirror the physical keyboard. */
   public resetAll(): void {
     this.selectedAction = 'step';
     this.selectedDirection = undefined;
     this.buffered = null;
+    this.repeatStopped = false;
   }
+
+  private heldInput(): BufferedInput | null {
+    if (this.repeatStopped) return null;
+    const action = this.heldActions.at(-1);
+    const direction = this.heldDirections.at(-1);
+    if (action === undefined && direction === undefined) return null;
+    return { action: action ?? 'step', direction };
+  }
+}
+
+function without<T>(items: readonly T[], item: T): T[] {
+  return items.filter((other) => other !== item);
 }

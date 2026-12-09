@@ -4,8 +4,11 @@ import {
   choiceFromSelection,
   formatActionSummary,
   getInputMode,
+  heldKeyFor,
+  isCancelKey,
   PlanningInputState,
 } from '../src/inputState.js';
+import type { HeldKey } from '../src/inputState.js';
 
 describe('getInputMode', () => {
   it('allows buffering throughout the entire Resolution Phase for alive players', () => {
@@ -231,5 +234,198 @@ describe('choiceFromSelection and formatActionSummary', () => {
     expect(formatActionSummary('strike_fast', undefined)).toBe('FAST STRIKE');
     expect(formatActionSummary('strike_heavy', 'W')).toBe('HEAVY STRIKE → W');
     expect(formatActionSummary('block', 'S')).toBe('BLOCK → S');
+  });
+});
+
+const dir = (direction: 'N' | 'S' | 'E' | 'W'): HeldKey => ({ kind: 'direction', direction });
+const act = (actionId: string): HeldKey => ({ kind: 'action', actionId });
+
+describe('keyboard layout', () => {
+  it('moves with WASD and picks Actions with U, I and O', () => {
+    expect(heldKeyFor('w')).toEqual(dir('N'));
+    expect(heldKeyFor('A')).toEqual(dir('W'));
+    expect(heldKeyFor('s')).toEqual(dir('S'));
+    expect(heldKeyFor('d')).toEqual(dir('E'));
+    expect(heldKeyFor('u')).toEqual(act('strike_fast'));
+    expect(heldKeyFor('i')).toEqual(act('strike_heavy'));
+    expect(heldKeyFor('O')).toEqual(act('block'));
+  });
+
+  it('keeps P free for a future Action and drops the old keys', () => {
+    for (const key of ['p', 'ArrowUp', 'ArrowLeft', 'j', 'k', 'l', 'q', 'e', '1', '2', '3']) {
+      expect(heldKeyFor(key)).toBeUndefined();
+    }
+  });
+
+  it('cancels with Space or Escape only', () => {
+    expect(isCancelKey(' ')).toBe(true);
+    expect(isCancelKey('Escape')).toBe(true);
+    expect(isCancelKey('p')).toBe(false);
+  });
+});
+
+describe('held keys repeat every Combat Cycle', () => {
+  it('Steps the held direction at the start of every Planning Phase', () => {
+    const state = new PlanningInputState();
+    expect(state.pressKey(dir('E'), 'planning')).toMatchObject({
+      kind: 'planning',
+      choice: { actionId: 'step', direction: 'E' },
+    });
+
+    for (let cycle = 0; cycle < 2; cycle++) {
+      expect(state.beginPlanningPhase()).toEqual({
+        flushed: true,
+        selection: { action: 'step', direction: 'E' },
+        choice: { actionId: 'step', direction: 'E' },
+      });
+    }
+
+    state.releaseKey(dir('E'));
+    expect(state.beginPlanningPhase()).toMatchObject({ flushed: false, choice: HOLD });
+  });
+
+  it('keeps a quick tap: letting go never changes the current Plan', () => {
+    const state = new PlanningInputState();
+    state.pressKey(dir('E'), 'planning');
+    state.releaseKey(dir('E'));
+
+    expect(state.currentChoice).toEqual({ actionId: 'step', direction: 'E' });
+    expect(state.beginPlanningPhase()).toMatchObject({ flushed: false, choice: HOLD });
+  });
+
+  it('repeats a held Action toward Facing when no direction is held', () => {
+    const state = new PlanningInputState();
+    state.pressKey(act('block'), 'planning');
+
+    expect(state.beginPlanningPhase()).toMatchObject({
+      flushed: true,
+      choice: { actionId: 'block', direction: undefined },
+    });
+  });
+
+  it('aims a held Action along the held direction', () => {
+    const state = new PlanningInputState();
+    state.pressKey(dir('E'), 'planning');
+    state.pressKey(act('block'), 'planning');
+
+    expect(state.beginPlanningPhase()).toMatchObject({
+      choice: { actionId: 'block', direction: 'E' },
+    });
+
+    state.releaseKey(act('block'));
+    expect(state.beginPlanningPhase()).toMatchObject({
+      choice: { actionId: 'step', direction: 'E' },
+    });
+  });
+
+  it('lets the latest-pressed key win, falling back when it is let go', () => {
+    const state = new PlanningInputState();
+    state.pressKey(dir('E'), 'planning');
+    state.pressKey(dir('N'), 'planning');
+
+    expect(state.beginPlanningPhase()).toMatchObject({
+      choice: { actionId: 'step', direction: 'N' },
+    });
+
+    state.releaseKey(dir('N'));
+    expect(state.beginPlanningPhase()).toMatchObject({
+      choice: { actionId: 'step', direction: 'E' },
+    });
+  });
+
+  it('previews the held keys as the next Plan during Resolution', () => {
+    const state = new PlanningInputState();
+    state.pressKey(dir('E'), 'planning');
+
+    expect(state.nextInput).toEqual({ action: 'step', direction: 'E' });
+    state.releaseAllKeys();
+    expect(state.nextInput).toBeNull();
+  });
+
+  it('lets a key pressed during Resolution win for one cycle, then holding takes over', () => {
+    const state = new PlanningInputState();
+    state.pressKey(dir('E'), 'planning');
+
+    state.pressKey(dir('N'), 'buffering');
+    state.releaseKey(dir('N'));
+    expect(state.nextInput).toEqual({ action: 'step', direction: 'N' });
+
+    expect(state.beginPlanningPhase()).toMatchObject({
+      choice: { actionId: 'step', direction: 'N' },
+    });
+    expect(state.beginPlanningPhase()).toMatchObject({
+      choice: { actionId: 'step', direction: 'E' },
+    });
+  });
+
+  it('aims an Action pressed during Resolution along the held direction', () => {
+    const state = new PlanningInputState();
+    state.pressKey(dir('E'), 'planning');
+
+    expect(state.pressKey(act('strike_fast'), 'buffering')).toMatchObject({
+      kind: 'buffered',
+      buffer: { action: 'strike_fast', direction: 'E' },
+    });
+  });
+
+  it('stops repeating after Cancel until a key is pressed again', () => {
+    const state = new PlanningInputState();
+    state.pressKey(dir('E'), 'planning');
+
+    state.cancel('planning');
+    expect(state.currentChoice).toEqual(HOLD);
+    expect(state.beginPlanningPhase()).toMatchObject({ flushed: false, choice: HOLD });
+
+    state.pressKey(dir('N'), 'planning');
+    state.releaseKey(dir('N'));
+    expect(state.beginPlanningPhase()).toMatchObject({
+      choice: { actionId: 'step', direction: 'E' },
+    });
+  });
+
+  it('stops repeating after Cancel during Resolution', () => {
+    const state = new PlanningInputState();
+    state.pressKey(dir('E'), 'planning');
+
+    state.cancel('buffering');
+    expect(state.nextInput).toBeNull();
+    expect(state.beginPlanningPhase()).toMatchObject({ flushed: false, choice: HOLD });
+  });
+
+  it('drops back to Step when the selected Action key is pressed again, and stops repeating it', () => {
+    const state = new PlanningInputState();
+    state.pressKey(dir('E'), 'planning');
+    state.pressKey(act('block'), 'planning');
+    state.releaseKey(act('block'));
+
+    expect(state.pressKey(act('block'), 'planning')).toMatchObject({
+      kind: 'planning',
+      choice: { actionId: 'step', direction: 'E' },
+    });
+    expect(state.beginPlanningPhase()).toMatchObject({
+      choice: { actionId: 'step', direction: 'E' },
+    });
+  });
+
+  it('drops a queued Action back to Step when its key is pressed again during Resolution', () => {
+    const state = new PlanningInputState();
+    state.pressKey(act('strike_heavy'), 'buffering');
+    state.releaseKey(act('strike_heavy'));
+    state.pressKey(dir('W'), 'buffering');
+    state.releaseKey(dir('W'));
+
+    expect(state.pressKey(act('strike_heavy'), 'buffering')).toMatchObject({
+      kind: 'buffered',
+      buffer: { action: 'step', direction: 'W' },
+    });
+  });
+
+  it('ignores presses while input is disabled but still tracks the held key', () => {
+    const state = new PlanningInputState();
+    expect(state.pressKey(dir('E'), 'disabled')).toEqual({ kind: 'ignored' });
+
+    expect(state.beginPlanningPhase()).toMatchObject({
+      choice: { actionId: 'step', direction: 'E' },
+    });
   });
 });

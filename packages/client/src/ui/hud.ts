@@ -1,4 +1,5 @@
 import { Combatant, Direction, PhaseType, TimingConfig } from '@game/shared';
+import { HeldKey, heldKeyFor, isCancelKey } from '../inputState.js';
 import { requireElement } from './dom.js';
 
 export interface HudCallbacks {
@@ -6,6 +7,11 @@ export interface HudCallbacks {
   /** `undefined` is the centre button: no direction chosen (Hold, or the current Facing). */
   onDirectionSelect: (dir: Direction | undefined) => void;
   onCancel: () => void;
+  /** A keyboard key went down; it repeats every Combat Cycle until `onKeyUp`. */
+  onKeyDown: (key: HeldKey) => void;
+  onKeyUp: (key: HeldKey) => void;
+  /** The window lost focus, so every held key counts as released. */
+  onKeysReleased: () => void;
   onAddBot: (isDummy?: boolean) => void;
   onRestart: () => void;
   onTogglePace: () => void;
@@ -124,28 +130,23 @@ export class HudManager {
       callbacks.onRestart();
     });
 
-    // Two-Handed Keyboard Shortcuts
+    // Two-handed keyboard: WASD picks the direction, U/I/O the Action. Held keys repeat.
     window.addEventListener('keydown', (e) => {
-      const key = e.key.toLowerCase();
-
-      if (e.key === 'ArrowUp' || key === 'w') {
-        callbacks.onDirectionSelect('N');
-      } else if (e.key === 'ArrowDown' || key === 's') {
-        callbacks.onDirectionSelect('S');
-      } else if (e.key === 'ArrowLeft' || key === 'a') {
-        callbacks.onDirectionSelect('W');
-      } else if (e.key === 'ArrowRight' || key === 'd') {
-        callbacks.onDirectionSelect('E');
-      } else if (key === 'j' || key === 'u' || e.key === '1') {
-        callbacks.onActionSelect('strike_fast');
-      } else if (key === 'k' || key === 'i' || e.key === '2') {
-        callbacks.onActionSelect('strike_heavy');
-      } else if (key === 'l' || key === 'o' || e.key === '3') {
-        callbacks.onActionSelect('block');
-      } else if (e.key === ' ' || key === 'p' || e.key === 'Escape') {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isCancelKey(e.key)) {
         e.preventDefault();
-        callbacks.onCancel();
+        if (!e.repeat) callbacks.onCancel();
+        return;
       }
+      const key = heldKeyFor(e.key);
+      if (key && !e.repeat) callbacks.onKeyDown(key);
+    });
+    window.addEventListener('keyup', (e) => {
+      const key = heldKeyFor(e.key);
+      if (key) callbacks.onKeyUp(key);
+    });
+    window.addEventListener('blur', () => {
+      callbacks.onKeysReleased();
     });
   }
 
