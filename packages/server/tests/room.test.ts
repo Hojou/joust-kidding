@@ -200,4 +200,36 @@ describe('GameRoom Adaptive Early Resolution & RTT-Fair Deadlines', () => {
     expect(occupied.size).toBe(12);
     expect(state.timingConfig?.preset).toBe('blitz');
   });
+
+  it('commits consecutive-cycle Steps cleanly when a flushed buffer locks in at Turn 2 t=0', () => {
+    const room = new GameRoom('test-consecutive');
+    const sockA = new MockTransport();
+    const pA = room.addPlayer(sockA, 'Alice');
+    room.startRound();
+
+    expect(room.turnNumber).toBe(1);
+    expect(room.getGameState().combatants[pA]?.position).toEqual({ x: 1, y: 3 });
+
+    // Turn 1: lock in Step E
+    room.handleLockIn(pA, { combatantId: pA, actionId: 'step', direction: 'E' });
+    vi.advanceTimersByTime(TIMING_PRESETS.normal.minPlanningMs);
+    expect(room.phase).toBe('resolution');
+
+    // Finish Turn 1 Resolution -> Turn 2 Planning starts
+    vi.advanceTimersByTime(TIMING_PRESETS.normal.resolutionMs);
+    expect(room.phase).toBe('planning');
+    expect(room.turnNumber).toBe(2);
+    expect(room.getGameState().combatants[pA]?.position).toEqual({ x: 2, y: 3 });
+
+    // Client flushes buffered Step E at t=0ms of Turn 2 Planning
+    room.handleLockIn(pA, { combatantId: pA, actionId: 'step', direction: 'E' });
+    vi.advanceTimersByTime(TIMING_PRESETS.normal.minPlanningMs);
+    expect(room.phase).toBe('resolution');
+
+    // Finish Turn 2 Resolution -> character advanced to (3, 3) without skipping a cycle
+    vi.advanceTimersByTime(TIMING_PRESETS.normal.resolutionMs);
+    expect(room.phase).toBe('planning');
+    expect(room.turnNumber).toBe(3);
+    expect(room.getGameState().combatants[pA]?.position).toEqual({ x: 3, y: 3 });
+  });
 });

@@ -17,5 +17,5 @@
     "noFallthroughCasesInSwitch": true,
     "customConditions": ["@game/source"]
   },
-  "include": ["src"]
+  "include": ["src", "tests"]
 }

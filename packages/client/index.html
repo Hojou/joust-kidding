@@ -283,6 +283,12 @@
         padding: 10px 24px;
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
       }
+      .turn-timer-card.resolution {
+        border-color: #ec4899;
+      }
+      .turn-timer-card.resolution .timer-display {
+        color: #f472b6;
+      }
       .turn-label {
         font-size: 11px;
         text-transform: uppercase;
@@ -518,6 +524,12 @@
         color: white;
         box-shadow: 0 0 16px rgba(16, 185, 129, 0.4);
       }
+      .committed-badge.queued {
+        background: #b45309;
+        border-color: #f59e0b;
+        color: #fef3c7;
+        box-shadow: 0 0 16px rgba(245, 158, 11, 0.4);
+      }
       /* Event ticker */
       #event-ticker {
         position: absolute;
@@ -600,7 +612,7 @@
         </div>
 
         <!-- Center: Turn & Phase Card -->
-        <div class="turn-timer-card">
+        <div class="turn-timer-card" id="turn-timer-card">
           <span class="turn-label" id="turn-display">Turn 1</span>
           <span class="timer-display" id="time-display">3</span>
           <span class="phase-tag" id="phase-display">PLANNING PHASE</span>
@@ -640,17 +652,17 @@
               <span style="font-size: 10px; color: #94a3b8;">Wind-up 0.15s • Exec 0.20s (0.35s)</span>
             </div>
             <div class="action-slot" id="slot-strike-fast" data-action="strike_fast">
-              <span class="key-hint">J • [X]</span>
+              <span class="key-hint">U • [X]</span>
               <span class="action-name">⚡ Fast Strike</span>
               <span style="font-size: 10px; color: #fbbf24;">Wind-up 0.15s • Exec 0.05s • 15 DMG</span>
             </div>
             <div class="action-slot" id="slot-strike-heavy" data-action="strike_heavy">
-              <span class="key-hint">K • [Y]</span>
+              <span class="key-hint">I • [Y]</span>
               <span class="action-name">💥 Heavy Strike</span>
               <span style="font-size: 10px; color: #f87171;">Wind-up 0.35s • Exec 0.15s • 35 DMG • Breaks Block</span>
             </div>
             <div class="action-slot" id="slot-block" data-action="block">
-              <span class="key-hint">L • [B]</span>
+              <span class="key-hint">O • [B]</span>
               <span class="action-name">🛡️ Block</span>
               <span style="font-size: 10px; color: #67e8f9;">Wind-up 0.05s • Exec 0.05s • Stops Fast Strike</span>
             </div>

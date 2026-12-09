@@ -1,4 +1,5 @@
 import { Combatant, Direction, PhaseType, TimingConfig } from '@game/shared';
+import { HeldKey, heldKeyFor, isCancelKey } from '../inputState.js';
 import { requireElement } from './dom.js';
 
 export interface HudCallbacks {
@@ -6,6 +7,11 @@ export interface HudCallbacks {
   /** `undefined` is the centre button: no direction chosen (Hold, or the current Facing). */
   onDirectionSelect: (dir: Direction | undefined) => void;
   onCancel: () => void;
+  /** A keyboard key went down; it repeats every Combat Cycle until `onKeyUp`. */
+  onKeyDown: (key: HeldKey) => void;
+  onKeyUp: (key: HeldKey) => void;
+  /** The window lost focus, so every held key counts as released. */
+  onKeysReleased: () => void;
   onAddBot: (isDummy?: boolean) => void;
   onRestart: () => void;
   onTogglePace: () => void;
@@ -34,6 +40,7 @@ export class HudManager {
   private pacingBarFill: HTMLElement;
   private hudPing: HTMLElement;
   private btnPace: HTMLElement;
+  private turnTimerCard: HTMLElement;
 
   // Vitality & Danger HUD elements
   private playerVitalityCard: HTMLElement;
@@ -60,6 +67,7 @@ export class HudManager {
     this.pacingBarFill = requireElement('pacing-bar-fill');
     this.hudPing = requireElement('hud-ping');
     this.btnPace = requireElement('btn-pace');
+    this.turnTimerCard = requireElement('turn-timer-card');
 
     // Action Slots
     this.slotStep = requireElement('slot-step');
@@ -83,23 +91,18 @@ export class HudManager {
 
     // Action Slot clicks
     this.slotStep.addEventListener('click', () => {
-      this.setAction('step');
       callbacks.onActionSelect('step');
     });
     this.slotStrikeFast.addEventListener('click', () => {
-      this.setAction('strike_fast');
       callbacks.onActionSelect('strike_fast');
     });
     this.slotStrikeHeavy.addEventListener('click', () => {
-      this.setAction('strike_heavy');
       callbacks.onActionSelect('strike_heavy');
     });
     this.slotBlock.addEventListener('click', () => {
-      this.setAction('block');
       callbacks.onActionSelect('block');
     });
     this.slotCancel.addEventListener('click', () => {
-      this.resetSelection();
       callbacks.onCancel();
     });
 
@@ -108,7 +111,6 @@ export class HudManager {
       const btn = document.getElementById(buttonId);
       if (btn) {
         btn.addEventListener('click', () => {
-          this.setDirection(d);
           callbacks.onDirectionSelect(d);
         });
       }
@@ -128,36 +130,23 @@ export class HudManager {
       callbacks.onRestart();
     });
 
-    // Two-Handed Keyboard Shortcuts
+    // Two-handed keyboard: WASD picks the direction, U/I/O the Action. Held keys repeat.
     window.addEventListener('keydown', (e) => {
-      const key = e.key.toLowerCase();
-
-      if (e.key === 'ArrowUp' || key === 'w') {
-        this.setDirection('N');
-        callbacks.onDirectionSelect('N');
-      } else if (e.key === 'ArrowDown' || key === 's') {
-        this.setDirection('S');
-        callbacks.onDirectionSelect('S');
-      } else if (e.key === 'ArrowLeft' || key === 'a') {
-        this.setDirection('W');
-        callbacks.onDirectionSelect('W');
-      } else if (e.key === 'ArrowRight' || key === 'd') {
-        this.setDirection('E');
-        callbacks.onDirectionSelect('E');
-      } else if (key === 'j' || key === 'u' || e.key === '1') {
-        this.setAction('strike_fast');
-        callbacks.onActionSelect('strike_fast');
-      } else if (key === 'k' || key === 'i' || e.key === '2') {
-        this.setAction('strike_heavy');
-        callbacks.onActionSelect('strike_heavy');
-      } else if (key === 'l' || key === 'o' || e.key === '3') {
-        this.setAction('block');
-        callbacks.onActionSelect('block');
-      } else if (e.key === ' ' || key === 'p' || e.key === 'Escape') {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isCancelKey(e.key)) {
         e.preventDefault();
-        this.resetSelection();
-        callbacks.onCancel();
+        if (!e.repeat) callbacks.onCancel();
+        return;
       }
+      const key = heldKeyFor(e.key);
+      if (key && !e.repeat) callbacks.onKeyDown(key);
+    });
+    window.addEventListener('keyup', (e) => {
+      const key = heldKeyFor(e.key);
+      if (key) callbacks.onKeyUp(key);
+    });
+    window.addEventListener('blur', () => {
+      callbacks.onKeysReleased();
     });
   }
 
@@ -320,16 +309,22 @@ export class HudManager {
       this.phaseDisplay.textContent = combatantCount === 1 ? 'SOLO PRACTICE (PLANNING)' : 'PLANNING PHASE';
       this.phaseDisplay.className = 'phase-tag';
       this.pacingBarFill.classList.remove('resolution');
+      this.turnTimerCard.classList.remove('resolution');
     } else if (phase === 'resolution') {
       this.phaseDisplay.textContent = combatantCount === 1 ? 'RESOLVING ACTION...' : 'RESOLVING COMBAT...';
       this.phaseDisplay.className = 'phase-tag resolution';
       this.pacingBarFill.classList.add('resolution');
+      this.turnTimerCard.classList.add('resolution');
     } else if (phase === 'round_over') {
       this.phaseDisplay.textContent = 'ROUND OVER';
       this.phaseDisplay.className = 'phase-tag resolution';
+      this.pacingBarFill.classList.remove('resolution');
+      this.turnTimerCard.classList.add('resolution');
     } else {
       this.phaseDisplay.textContent = 'WAITING FOR PLAYERS';
       this.phaseDisplay.className = 'phase-tag';
+      this.pacingBarFill.classList.remove('resolution');
+      this.turnTimerCard.classList.remove('resolution');
     }
   }
 
@@ -339,6 +334,7 @@ export class HudManager {
   }
 
   public setCommitted(committed: boolean, actionSummary?: string) {
+    this.committedBadge.classList.remove('queued');
     if (committed && actionSummary) {
       this.committedBadge.textContent = `${actionSummary} ✓`;
       this.committedBadge.classList.add('active');
@@ -346,6 +342,12 @@ export class HudManager {
       this.committedBadge.textContent = actionSummary || 'AIM WITH WASD / CLICK';
       this.committedBadge.classList.remove('active');
     }
+  }
+
+  public setQueued(actionSummary: string) {
+    this.committedBadge.textContent = `NEXT: ${actionSummary}`;
+    this.committedBadge.classList.remove('active');
+    this.committedBadge.classList.add('queued');
   }
 
   public logTicker(msg: string) {
