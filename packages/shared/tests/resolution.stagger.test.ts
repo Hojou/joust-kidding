@@ -159,7 +159,7 @@ const outcomeCases: OutcomeCase[] = [
     actions: [act('a', 'strike_heavy', 'E'), act('b', 'block', 'W')],
     actor: 'b',
   },
-  // Block `disrupted` can't happen until Reflexes share the strike timeline (#31).
+  // Block `disrupted` needs a strike faster than Block: see resolution.timeline.test.ts.
   {
     name: 'Step moved',
     actionId: STEP_ACTION.id,
