@@ -21,20 +21,20 @@ _Avoid_: Board, scene
 ### Pacing & Turns
 
 **Combat Cycle**:
-The recurring operational loop consisting of an adaptive Planning Phase followed by a concurrent Resolution Phase (historically fixed at 5.0s / 10 beats at 120 BPM, now supporting Normal and Blitz timing presets with early Lock-In resolution).
+The recurring loop of a Planning Phase followed by a Resolution Phase. Both phases have fixed lengths, so every Combat Cycle has the same rhythm; only a lagging player can stretch it, and only up to a cap.
 _Avoid_: Turn, tick, round, beat
 
 **Planning Phase**:
-The bounded time window (governed by a minimum floor, a short post-input combo settle grace once all alive human players commit, and a maximum cap with per-player RTT-fair deadline grace) during which all players simultaneously submit and adjust their secret Action.
+The fixed-length window in which all players simultaneously set and change their secret Plan. It never ends early, and every player gets the same time to react, however far away they are.
 _Avoid_: Turn, input phase, think time
 
 **Resolution Phase**:
-The automated concurrent execution window (1.1–1.3s depending on timing preset, historically 2.0s) where the server chronologically processes all submitted Actions along a continuous speed timeline and broadcasts the resulting events for simultaneous animation and Combat Badges.
+The fixed-length window in which every combatant's Plan plays out at once, in order of Speed, and players watch the outcome. A player can already set their Plan for the next Combat Cycle during it.
 _Avoid_: Tick, execution phase, animation window
 
-**Lock-In**:
-A player's current Action choice for the Combat Cycle, sent during the Planning Phase and replaceable until the countdown completes. Only a legal Action locks in; an illegal one leaves the previous Lock-In, and a player with none Holds.
-_Avoid_: Manual ready-up, submit button, explicit confirm
+**Plan**:
+The Action, with its direction, that a player has set for a Combat Cycle. It can be changed freely until the Planning Phase ends, and set during the Resolution Phase for the next Combat Cycle. Only a legal Action can become the Plan; an illegal one leaves the previous Plan, and a player with no Plan Holds.
+_Avoid_: Lock-In, commit, submit, ready-up, order
 
 ### Combatants & Archetypes
 
@@ -57,7 +57,7 @@ The cardinal direction (North, South, East, West) a combatant is oriented toward
 _Avoid_: Orientation, angle, heading
 
 **Hold**:
-The Action of standing still for a Combat Cycle, keeping the current tile and Facing. Every living combatant may Hold, and a missing or illegal Lock-In becomes Hold.
+The Action of standing still for a Combat Cycle, keeping the current tile and Facing. Every living combatant may Hold, and a player with no Plan Holds.
 _Avoid_: Stay, idle, wait, pass
 
 **Step**:
@@ -77,7 +77,7 @@ A defensive Reflex that only neutralizes incoming attacks arriving from the comb
 _Avoid_: Shield angle, parry direction, frontal block
 
 **Cancel**:
-An input that clears the staged Action and direction back to Hold before the Planning Phase timer elapses.
+An input that clears the player's Plan back to Hold before the Planning Phase ends.
 _Avoid_: Undo, reset, clear
 
 **Reflex**:
