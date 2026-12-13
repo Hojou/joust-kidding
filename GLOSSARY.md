@@ -29,7 +29,7 @@ The window from the start of a Combat Cycle until a player's own countdown ends,
 _Avoid_: Turn, input phase, think time
 
 **Resolution Phase**:
-The start of a Combat Cycle, where the outcome of the previous Combat Cycle is shown: every Combat Badge appears at once as the Combat Cycle starts, so players can read the outcome and plan, while the animation plays out underneath in order of Speed and may run on into the Combat Cycle. It overlaps the Planning Phase; it is never time spent only watching.
+The start of a Combat Cycle, where the outcome of the previous Combat Cycle is shown: every Outcome Callout appears at once as the Combat Cycle starts, so players can read the outcome and plan, while the animation plays out underneath in order of Speed and may run on into the Combat Cycle. It overlaps the Planning Phase; it is never time spent only watching.
 _Avoid_: Tick, execution phase, animation window
 
 **Locked Moment**:
@@ -65,7 +65,7 @@ The Action of standing still for a Combat Cycle, keeping the current tile and Fa
 _Avoid_: Stay, idle, wait, pass
 
 **Step**:
-The Action that moves a combatant one tile in a cardinal direction. A Step into a tile that can never be entered (off the Map) is illegal. Stagger can delay a Step, but a Step is never Disrupted.
+The Action that moves a combatant one tile in a cardinal direction. A Step into a tile that can never be entered (off the Map) is illegal. Stagger can delay a Step, but a Step is never Countered.
 _Avoid_: Move, walk, dash
 
 **Weight**:
@@ -86,19 +86,19 @@ _Avoid_: Undo, reset, clear
 
 **Reflex**:
 A defensive Action (e.g., Block) that intercepts an incoming strike if it is up in time. Stagger never delays a Reflex.
-_Avoid_: Reaction, counter, defense skill
+_Avoid_: Reaction, defense skill
 
 **Stagger**:
-A delay on a combatant's next Action, set by how its previous Action turned out (e.g., a Whiff, a Disruption, a Guard Break, or a strike that was Blocked). It lasts one Combat Cycle and does not stack.
+A delay on a combatant's next Action, set by how its previous Action turned out (e.g., a Whiff, being Countered, a Guard Break, or a strike that was Blocked). It lasts one Combat Cycle and does not stack.
 _Avoid_: Debuff, slow, stun
 
 **Whiff**:
 An Action that completes without hitting a valid target or intercepting an incoming strike.
 _Avoid_: Miss, failure, dry swing
 
-**Disruption**:
-The cancellation of a pending strike or Reflex when its actor is hit by a faster strike before it triggers. Steps are never Disrupted.
-_Avoid_: Interrupt, stagger-cancel, flinch
+**Counter**:
+A faster strike landing on a combatant whose own strike or Reflex hasn't triggered yet, which cancels it (e.g., Fast Strike Counters Heavy Strike). The cancelled Action is Countered. Steps are never Countered.
+_Avoid_: Disruption, interrupt, stagger-cancel, flinch
 
 **Guard Break**:
 A strike that lands through a raised Block (e.g., Heavy Strike), dealing its damage and Staggering the blocker.
@@ -108,9 +108,9 @@ _Avoid_: Shield break, unblockable
 The mutual negation and recoil that occurs when two attacks of identical speed and range contest the same space.
 _Avoid_: Tie, parry clash, block
 
-**Combat Badge**:
-An overhead floating indicator displaying the immediate outcome of an interaction (HIT, BLOCKED, WHIFF, CLASH, DISRUPTED, GUARD BREAK).
-_Avoid_: Damage floater, combat text, pop-up
+**Outcome Callout**:
+A word that names how one of the local player's own exchanges turned out, coloured from their point of view (green good, red bad, grey neutral) and carrying any damage (e.g., HIT 25, BLOCKED, COUNTERED). All of a Combat Cycle's callouts appear together in one fixed place on the HUD, never over the fighters. Exchanges between other fighters get no words, only their animation.
+_Avoid_: Combat Badge, overhead notification, damage floater, combat text, pop-up
 
 **Draft**:
 The card or perk selection screen presented to eliminated players or between Rounds, allowing losers to choose powerful modifiers first.
@@ -127,5 +127,5 @@ The continuous procedural medieval tavern/festival background music driving aren
 _Avoid_: BGM, song, music track
 
 **Audio Cue**:
-A transient procedural sound effect providing acoustic feedback for combat badge outcomes (Hit, Blocked, Whiff, Clash, Disrupted, Guard Break), movement steps, and countdown transitions.
+A transient procedural sound effect providing acoustic feedback for exchange outcomes (Hit, Blocked, Whiff, Clash, Counter, Guard Break), movement steps, and countdown transitions.
 _Avoid_: Sound effect, SFX, noise, ping
