@@ -582,9 +582,9 @@ export class CharacterMesh {
     }
   }
 
+  /** Turns the model only. The combatant's Facing is the server's; the Plan falls back to it. */
   public updateFacing(dir: Direction) {
     this.modelGroup.rotation.y = DIR_YAW[dir];
-    this.combatant.facing = dir;
   }
 
   // Reset when revived or restarted
