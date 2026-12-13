@@ -123,9 +123,6 @@ export interface GameConfig {
   resolutionDurationSeconds: number;
 }
 
-// Combat outcome badge types
-export type CombatBadgeType = 'HIT' | 'BLOCKED' | 'WHIFF' | 'CLASH' | 'DISRUPTED' | 'GUARD BREAK';
-
 // Resolution Events for animations and FX
 export type ResolutionEventType = 
   | 'step_move'
@@ -154,7 +151,6 @@ export interface ResolutionEvent {
   type: ResolutionEventType;
   actionId?: string;
   direction?: Direction;
-  badge?: CombatBadgeType;
   actorId: string;
   targetId?: string;
   fromPosition?: Position;

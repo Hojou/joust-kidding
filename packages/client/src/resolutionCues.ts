@@ -1,11 +1,11 @@
 import type {
-  CombatBadgeType,
   Combatant,
   Direction,
   Position,
   ResolutionEvent,
   RoundResolutionResult,
 } from '@game/shared';
+import { OutcomeCallout, outcomeCallouts } from './outcomeCallouts.js';
 
 /** One Combat Cycle: 4 beats of the 120 BPM Soundtrack (ADR 0010). Playback never runs past it. */
 export const COMBAT_CYCLE_MS = 2000;
@@ -22,8 +22,8 @@ export type StrikeOutcome = 'hit' | 'guard_break' | 'blocked' | 'clash' | 'whiff
 
 /**
  * One thing to show during a Resolution Phase, at `atMs` after the outcome arrives. Cues
- * sit on the Speed timeline (1s of Speed is 1000ms of playback), except Combat Badges and
- * turns, which show the moment the Combat Cycle starts (ADR 0010).
+ * sit on the Speed timeline (1s of Speed is 1000ms of playback), except Outcome Callouts
+ * and turns, which show the moment the Combat Cycle starts (ADR 0010).
  */
 export type ResolutionCue =
   | { kind: 'turn'; atMs: number; combatantId: string; facing: Direction }
@@ -51,7 +51,11 @@ export type ResolutionCue =
       tile?: Position;
       damage?: number;
     }
-  | { kind: 'badge'; atMs: number; badge: CombatBadgeType; tile: Position }
+  /**
+   * The local player's Outcome Callouts for this Combat Cycle, replacing the last ones.
+   * Always present, so a Combat Cycle without any clears the previous ones.
+   */
+  | { kind: 'callouts'; atMs: number; callouts: OutcomeCallout[] }
   | { kind: 'health'; atMs: number; combatantId: string; health: number }
   | { kind: 'defeat'; atMs: number; combatantId: string }
   | { kind: 'log'; atMs: number; message: string }
@@ -72,7 +76,7 @@ const STRIKE_OUTCOMES: Record<StrikeEventType, StrikeOutcome> = {
 /** Same-time cues apply in this order, so a health change shows before its defeat. */
 const KIND_ORDER: Record<ResolutionCue['kind'], number> = {
   turn: 0,
-  badge: 1,
+  callouts: 1,
   wind_up: 2,
   log: 3,
   move: 4,
@@ -92,13 +96,18 @@ function clampToCycle(ms: number): number {
 
 /**
  * Turns one Resolution Phase result into the cues that play it, sorted by time.
- * `before` is every combatant as it stood when the Combat Cycle started.
+ * `before` is every combatant as it stood when the Combat Cycle started, and
+ * `localPlayerId` whose Outcome Callouts to show. Outcomes go to the callouts only, never
+ * to the ticker.
  */
 export function scheduleResolutionCues(
   result: RoundResolutionResult,
-  before: Record<string, Combatant>
+  before: Record<string, Combatant>,
+  localPlayerId: string | null
 ): ResolutionCue[] {
-  const cues: ResolutionCue[] = [];
+  const cues: ResolutionCue[] = [
+    { kind: 'callouts', atMs: 0, callouts: outcomeCallouts(result, localPlayerId) },
+  ];
   let lastEventMs = 0;
 
   for (const [id, after] of Object.entries(result.updatedCombatants)) {
@@ -128,11 +137,6 @@ export function scheduleResolutionCues(
     lastEventMs = Math.max(lastEventMs, atMs);
     const actorTile = before[event.actorId]?.position;
 
-    if (event.badge) {
-      const tile = event.type.startsWith('strike') ? (event.toPosition ?? actorTile) : actorTile;
-      if (tile) cues.push({ kind: 'badge', atMs: 0, badge: event.badge, tile });
-    }
-
     switch (event.type) {
       case 'strike_hit':
       case 'strike_guard_break':
@@ -140,7 +144,6 @@ export function scheduleResolutionCues(
       case 'strike_clash':
       case 'strike_miss':
       case 'strike_disrupted': {
-        cues.push({ kind: 'log', atMs, message: event.message });
         const outcome = STRIKE_OUTCOMES[event.type];
         const actionId = event.actionId ?? result.scheduledActions?.[event.actorId]?.actionId;
         if (actionId) {
@@ -179,7 +182,6 @@ export function scheduleResolutionCues(
         break;
       }
       case 'step_bounce':
-        cues.push({ kind: 'log', atMs, message: event.message });
         cues.push({ kind: 'bounce', atMs, combatantId: event.actorId });
         break;
       case 'block_guard':
@@ -187,11 +189,9 @@ export function scheduleResolutionCues(
         cues.push({ kind: 'guard', atMs, combatantId: event.actorId, tile: event.toPosition });
         break;
       case 'block_whiff':
-        cues.push({ kind: 'log', atMs, message: event.message });
         cues.push({ kind: 'guard_whiff', atMs, combatantId: event.actorId });
         break;
       case 'block_disrupted':
-        cues.push({ kind: 'log', atMs, message: event.message });
         cues.push({ kind: 'guard_disrupted', atMs, combatantId: event.actorId });
         break;
       case 'combatant_defeat':

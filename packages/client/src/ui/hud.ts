@@ -1,6 +1,8 @@
-import { Combatant, Direction, PhaseType, TimingConfig } from '@game/shared';
+import { ACTIONS, Combatant, Direction, PhaseType, TimingConfig } from '@game/shared';
 import { HeldKey, heldKeyFor, isCancelKey } from '../inputState.js';
+import { OutcomeCallout, outcomeCalloutText } from '../outcomeCallouts.js';
 import { requireElement } from './dom.js';
+import { dockSlotDetail } from './dockSlot.js';
 
 export interface HudCallbacks {
   onActionSelect: (actionId: string) => void;
@@ -36,6 +38,7 @@ export class HudManager {
   private slotBlock: HTMLElement;
   private slotCancel: HTMLElement;
   private committedBadge: HTMLElement;
+  private outcomeCallouts: HTMLElement;
   private eventTicker: HTMLElement;
   private pacingBarFill: HTMLElement;
   private hudPing: HTMLElement;
@@ -60,6 +63,7 @@ export class HudManager {
     this.timeDisplay = requireElement('time-display');
     this.phaseDisplay = requireElement('phase-display');
     this.committedBadge = requireElement('committed-badge');
+    this.outcomeCallouts = requireElement('outcome-callouts');
     this.eventTicker = requireElement('event-ticker');
     this.pacingBarFill = requireElement('pacing-bar-fill');
     this.hudPing = requireElement('hud-ping');
@@ -72,6 +76,10 @@ export class HudManager {
     this.slotStrikeHeavy = requireElement('slot-strike-heavy');
     this.slotBlock = requireElement('slot-block');
     this.slotCancel = requireElement('slot-cancel');
+    for (const el of document.querySelectorAll<HTMLElement>('[data-action-speed]')) {
+      const action = ACTIONS[el.dataset['actionSpeed'] ?? ''];
+      if (action) el.textContent = dockSlotDetail(action);
+    }
 
     // Health & Danger elements
     this.playerVitalityCard = requireElement('player-vitality-card');
@@ -336,6 +344,18 @@ export class HudManager {
     this.committedBadge.textContent = `NEXT: ${actionSummary}`;
     this.committedBadge.classList.remove('active');
     this.committedBadge.classList.add('queued');
+  }
+
+  /** Shows the local player's Outcome Callouts above the dock, replacing any shown before. */
+  public showOutcomeCallouts(callouts: readonly OutcomeCallout[]) {
+    this.outcomeCallouts.replaceChildren(
+      ...callouts.map((c) => {
+        const el = document.createElement('div');
+        el.className = `outcome-callout ${c.colour}`;
+        el.textContent = outcomeCalloutText(c);
+        return el;
+      })
+    );
   }
 
   public logTicker(msg: string) {

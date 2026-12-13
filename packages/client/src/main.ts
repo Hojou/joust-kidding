@@ -100,6 +100,7 @@ class GameApp {
         for (const char of this.characters.values()) {
           char.clearPlanningIntent();
         }
+        this.hud.showOutcomeCallouts([]);
         this.applyPlan({ kind: 'reset' });
         this.network.send({ type: 'start_round' });
       },
@@ -168,7 +169,7 @@ class GameApp {
     }
 
     const { actionId, direction, from, target, windUp, next } = telegraph;
-    // A preview of the next Plan draws on the Map only, so the outcome's Facing and badges stay.
+    // A preview of the next Plan draws on the Map only, so the outcome's Facing stays.
     if (!next) myChar?.setPlanningIntent(actionId, direction, windUp);
     this.board.setTargetTelegraph(from.x, from.y, target.x, target.y, actionId, direction, windUp, next);
     this.board.setHighlight(target.x, target.y, this.actionHighlightColor(actionId), 'player');
@@ -287,6 +288,8 @@ class GameApp {
             this.resolutionRunId++;
             this.isResolvingPhase = false;
             this.awaitingResolutionResults = false;
+            // A finished Round keeps its last callouts on screen; a new lobby starts clean.
+            if (msg.phase === 'waiting') this.hud.showOutcomeCallouts([]);
             this.applyPlan({ kind: 'phase', phase: msg.phase });
             break;
           }
@@ -377,7 +380,7 @@ class GameApp {
     };
 
     let endAtMs = 0;
-    for (const cue of scheduleResolutionCues(results, this.localCombatants)) {
+    for (const cue of scheduleResolutionCues(results, this.localCombatants, this.myPlayerId)) {
       if (cue.kind === 'settle') {
         endAtMs = cue.atMs;
       } else {
@@ -450,8 +453,8 @@ class GameApp {
           }
         });
         return;
-      case 'badge':
-        at(cue.atMs, () => this.effects.spawnCombatBadge(cue.tile.x, cue.tile.y, cue.badge));
+      case 'callouts':
+        at(cue.atMs, () => this.hud.showOutcomeCallouts(cue.callouts));
         return;
       case 'log':
         at(cue.atMs, () => this.hud.logTicker(cue.message));
@@ -468,9 +471,7 @@ class GameApp {
       case 'bounce':
         // A failed Step. The combatant it bounced off didn't move, so only the actor recoils.
         at(cue.atMs, () => {
-          const actor = mesh(cue.combatantId);
-          actor?.showCombatNotification('🌀 BOUNCE', 'whiff', 850);
-          void actor?.animateBounce();
+          void mesh(cue.combatantId)?.animateBounce();
           this.scene.triggerShake(0.08, 90);
         });
         return;
@@ -483,17 +484,11 @@ class GameApp {
         });
         return;
       case 'guard_whiff':
-        at(cue.atMs, () => {
-          const actor = mesh(cue.combatantId);
-          actor?.showCombatNotification('💨 GUARD WHIFF', 'whiff', 950);
-          void actor?.animateBounce();
-        });
+        at(cue.atMs, () => void mesh(cue.combatantId)?.animateBounce());
         return;
       case 'guard_disrupted':
         at(cue.atMs, () => {
-          const actor = mesh(cue.combatantId);
-          actor?.showCombatNotification('⚠️ GUARD DISRUPTED!', 'disrupted', 1150);
-          void actor?.animateBounce();
+          void mesh(cue.combatantId)?.animateBounce();
           this.scene.triggerShake(0.09, 95);
         });
         return;
@@ -542,18 +537,10 @@ class GameApp {
         // A Guard Break is a hit through a frontal Block.
         const isGuardBreak = cue.outcome === 'guard_break';
         actor?.showCombatNotification(isFast ? '⚡ Fast Strike' : '💥 Heavy Strike', 'action', 950);
-        if (tile) {
-          this.effects.spawnHitSparks(tile.x, tile.y);
-          if (cue.damage) this.effects.spawnDamageText(tile.x, tile.y, cue.damage);
-        }
+        if (tile) this.effects.spawnHitSparks(tile.x, tile.y);
         highlight(tile, 0xef4444, `combat_hit_${cue.combatantId}`, 240);
         if (isGuardBreak) this.audio.guardBreak();
         if (target) {
-          if (isGuardBreak) {
-            target.showCombatNotification(`🔨 GUARD BROKEN -${cue.damage ?? 0} HP`, 'guard_break', 1200);
-          } else {
-            target.showCombatNotification(`💥 HIT -${cue.damage ?? 0} HP`, 'hit', 1050);
-          }
           target.animateHitFlash();
           void target.animateBounce();
         }
@@ -561,28 +548,21 @@ class GameApp {
         return;
       }
       case 'blocked':
-        actor?.showCombatNotification('🛡️ Blocked!', 'action', 900);
-        target?.showCombatNotification('🛡️ BLOCKED!', 'blocked', 1100);
         void target?.animateBlock();
         if (tile) this.effects.spawnHitSparks(tile.x, tile.y);
         highlight(tile, 0x06b6d4, `combat_blk_${cue.combatantId}`, 240);
         this.scene.triggerShake(0.07, 80);
         return;
       case 'clash':
-        for (const side of [actor, target]) {
-          side?.showCombatNotification('⚔️ CLASH!', 'clash', 1100);
-          void side?.animateBounce();
-        }
+        for (const side of [actor, target]) void side?.animateBounce();
         if (tile) this.effects.spawnHitSparks(tile.x, tile.y);
         highlight(tile, 0xa855f7, `combat_clash_${cue.combatantId}`, 260);
         this.scene.triggerShake(0.16, 130);
         return;
       case 'whiff':
-        actor?.showCombatNotification('💨 WHIFF', 'whiff', 950);
         highlight(tile, 0x64748b, `combat_miss_${cue.combatantId}`, 200);
         return;
       case 'disrupted':
-        actor?.showCombatNotification('⚠️ DISRUPTED!', 'disrupted', 1150);
         void actor?.animateBounce();
         this.scene.triggerShake(0.09, 95);
         return;

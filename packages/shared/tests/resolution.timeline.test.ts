@@ -82,7 +82,7 @@ describe('one Speed timeline for strikes, Reflexes and Steps (#31)', () => {
     const result = resolve([a(), b()], [act('a', 'jab', 'E'), act('b', 'block', 'W')]);
 
     const disrupted = result.events.find((e) => e.type === 'block_disrupted');
-    expect(disrupted).toMatchObject({ actorId: 'b', badge: 'DISRUPTED', speedTimestamp: 0.1 });
+    expect(disrupted).toMatchObject({ actorId: 'b', speedTimestamp: 0.1 });
     expect(typesOf(result, 'b')).not.toContain('block_guard');
     expect(typesOf(result, 'b')).not.toContain('block_whiff');
     expect(result.updatedCombatants.b?.stagger).toBe(BLOCK_ACTION.staggerByOutcome.disrupted);

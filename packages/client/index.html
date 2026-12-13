@@ -479,6 +479,41 @@
         font-size: 14px;
         font-weight: 700;
       }
+      .action-slot .action-speed {
+        font-size: 10px;
+        color: #94a3b8;
+      }
+      /* Outcome Callouts: the local player's exchange outcomes, one fixed spot above the dock */
+      .outcome-callouts {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        margin-bottom: 10px;
+      }
+      .outcome-callout {
+        background: rgba(15, 23, 42, 0.9);
+        border: 2px solid currentColor;
+        border-radius: 10px;
+        padding: 4px 16px;
+        font-size: 20px;
+        font-weight: 900;
+        letter-spacing: 1px;
+        animation: calloutIn 0.15s ease-out;
+      }
+      .outcome-callout.green {
+        color: #4ade80;
+      }
+      .outcome-callout.red {
+        color: #f87171;
+      }
+      .outcome-callout.grey {
+        color: #cbd5e1;
+      }
+      @keyframes calloutIn {
+        0% { opacity: 0; transform: scale(0.85); }
+        100% { opacity: 1; transform: scale(1); }
+      }
       .direction-pad {
         display: grid;
         grid-template-columns: repeat(3, 34px);
@@ -645,26 +680,28 @@
             🚨 CRITICAL HEALTH! One strike will defeat you — consider retreating or moving away!
           </div>
 
+          <div class="outcome-callouts" id="outcome-callouts"></div>
+
           <div class="action-dock interactive">
             <div class="action-slot selected" id="slot-step" data-action="step">
               <span class="key-hint">WASD • Default</span>
               <span class="action-name">🚶 Step</span>
-              <span style="font-size: 10px; color: #94a3b8;">Wind-up 0.15s • Exec 0.20s (0.35s)</span>
+              <span class="action-speed" data-action-speed="step"></span>
             </div>
             <div class="action-slot" id="slot-strike-fast" data-action="strike_fast">
               <span class="key-hint">U • [X]</span>
               <span class="action-name">⚡ Fast Strike</span>
-              <span style="font-size: 10px; color: #fbbf24;">Wind-up 0.15s • Exec 0.05s • 15 DMG</span>
+              <span class="action-speed" data-action-speed="strike_fast" style="color: #fbbf24;"></span>
             </div>
             <div class="action-slot" id="slot-strike-heavy" data-action="strike_heavy">
               <span class="key-hint">I • [Y]</span>
               <span class="action-name">💥 Heavy Strike</span>
-              <span style="font-size: 10px; color: #f87171;">Wind-up 0.35s • Exec 0.15s • 35 DMG • Breaks Block</span>
+              <span class="action-speed" data-action-speed="strike_heavy" style="color: #f87171;"></span>
             </div>
             <div class="action-slot" id="slot-block" data-action="block">
               <span class="key-hint">O • [B]</span>
               <span class="action-name">🛡️ Block</span>
-              <span style="font-size: 10px; color: #67e8f9;">Wind-up 0.05s • Exec 0.05s • Stops Fast Strike</span>
+              <span class="action-speed" data-action-speed="block" style="color: #67e8f9;"></span>
             </div>
 
             <!-- Directional Pad -->

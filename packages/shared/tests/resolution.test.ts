@@ -80,7 +80,7 @@ describe('Resolution Pipeline', () => {
     // p1 lands first and interrupts p2
     expect(result.updatedCombatants.p2?.health).toBe(85); // 100 - 15
     expect(result.updatedCombatants.p1?.health).toBe(100); // 0 damage received
-    expect(result.events.some((e) => e.badge === 'DISRUPTED')).toBe(true);
+    expect(result.events.some((e) => e.type === 'strike_disrupted')).toBe(true);
     expect(result.updatedCombatants.p2?.stagger).toBeGreaterThan(0);
   });
 
@@ -100,7 +100,7 @@ describe('Resolution Pipeline', () => {
     // B took 0 damage; A's blocked strike Staggers A
     expect(result.updatedCombatants.p2?.health).toBe(100);
     expect(result.updatedCombatants.p1?.stagger).toBeGreaterThan(0);
-    expect(result.events.some((e) => e.badge === 'BLOCKED')).toBe(true);
+    expect(result.events.some((e) => e.type === 'strike_blocked')).toBe(true);
   });
 
   it('raises a Staggered Block at its base Speed, since Stagger never applies to Reflexes', () => {
@@ -154,7 +154,7 @@ describe('Resolution Pipeline', () => {
 
     // Flank attack penetrates guard!
     expect(result.updatedCombatants.p2?.health).toBe(85);
-    expect(result.events.some((e) => e.badge === 'HIT')).toBe(true);
+    expect(result.events.some((e) => e.type === 'strike_hit')).toBe(true);
   });
 
   it('inflicts Stagger penalty when a player whiffs a block against nothing', () => {
@@ -170,7 +170,7 @@ describe('Resolution Pipeline', () => {
 
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
-    expect(result.events.some((e) => e.badge === 'WHIFF')).toBe(true);
+    expect(result.events.some((e) => e.type === 'block_whiff')).toBe(true);
     expect(result.updatedCombatants.p2?.stagger).toBeGreaterThan(0);
   });
 
@@ -188,7 +188,7 @@ describe('Resolution Pipeline', () => {
 
     expect(result.updatedCombatants.p1?.health).toBe(100);
     expect(result.updatedCombatants.p2?.health).toBe(100);
-    expect(result.events.some((e) => e.badge === 'CLASH')).toBe(true);
+    expect(result.events.some((e) => e.type === 'strike_clash')).toBe(true);
   });
 
   it('reads facing direction for strike and block when no direction is issued', () => {
@@ -208,7 +208,7 @@ describe('Resolution Pipeline', () => {
     // p2's block reads facing 'W', successfully blocking p1's frontal strike
     expect(result.updatedCombatants.p2?.health).toBe(100);
     expect(result.updatedCombatants.p1?.stagger).toBeGreaterThan(0);
-    expect(result.events.some((e) => e.badge === 'BLOCKED')).toBe(true);
+    expect(result.events.some((e) => e.type === 'strike_blocked')).toBe(true);
   });
 
   it('reads facing direction for attack when only action is invoked', () => {
@@ -227,7 +227,7 @@ describe('Resolution Pipeline', () => {
 
     // p1's attack reads facing 'E', striking (4, 3) where p2 is standing
     expect(result.updatedCombatants.p2?.health).toBe(85);
-    expect(result.events.some((e) => e.badge === 'HIT')).toBe(true);
+    expect(result.events.some((e) => e.type === 'strike_hit')).toBe(true);
   });
 
   it('allows a solo combatant to step and move without declaring a premature winner', () => {
@@ -252,7 +252,7 @@ describe('Resolution Pipeline', () => {
     const result = resolveTurn(1, combatants, actions, 7, 7);
 
     expect(result.updatedCombatants.p1?.stagger).toBeGreaterThan(0);
-    expect(result.events.some((e) => e.badge === 'WHIFF')).toBe(true);
+    expect(result.events.some((e) => e.type === 'strike_miss')).toBe(true);
   });
 
   it('guarantees Fast Strike hits a stationary Training Dummy, dealing 15 damage', () => {
