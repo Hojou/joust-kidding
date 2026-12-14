@@ -233,3 +233,32 @@ describe('GameRoom Adaptive Early Resolution & RTT-Fair Deadlines', () => {
     expect(room.getGameState().combatants[pA]?.position).toEqual({ x: 3, y: 3 });
   });
 });
+
+describe('GameRoom Training Dummy placement', () => {
+  it('puts a Training Dummy in front of the Warrior who asked for it, facing them', () => {
+    const room = new GameRoom('test-dummy-requester');
+    room.addPlayer(new MockTransport(), 'Alice'); // first to join: spawn (1,3) facing E
+    const bob = room.addPlayer(new MockTransport(), 'Bob'); // spawn (5,3) facing W
+
+    const dummy = room.addBot(true, bob);
+
+    const combatants = room.getGameState().combatants;
+    expect(combatants[bob]?.position).toEqual({ x: 5, y: 3 });
+    expect(combatants[dummy]?.position).toEqual({ x: 4, y: 3 });
+    expect(combatants[dummy]?.facing).toBe('E');
+  });
+
+  it('puts the Training Dummy back next to its requester when the Round restarts', () => {
+    const room = new GameRoom('test-dummy-restart');
+    room.addPlayer(new MockTransport(), 'Alice');
+    const bob = room.addPlayer(new MockTransport(), 'Bob');
+    const dummy = room.addBot(true, bob);
+
+    room.startRound();
+
+    const combatants = room.getGameState().combatants;
+    expect(combatants[bob]?.position).toEqual({ x: 5, y: 3 });
+    expect(combatants[dummy]?.position).toEqual({ x: 4, y: 3 });
+    expect(combatants[dummy]?.facing).toBe('E');
+  });
+});

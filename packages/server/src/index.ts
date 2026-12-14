@@ -93,7 +93,7 @@ wss.on('connection', (ws: WebSocket) => {
           }
           break;
         case 'add_bot':
-          defaultRoom.addBot(msg.isDummy ?? false);
+          defaultRoom.addBot(msg.isDummy ?? false, myPlayerId ?? undefined);
           break;
         case 'start_round':
           defaultRoom.startRound();
