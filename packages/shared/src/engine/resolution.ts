@@ -255,7 +255,6 @@ function resolveCombat(state: CycleState): void {
       events.push({
         speedTimestamp: s.effectiveSpeed,
         type: s.def.kind === 'reflex' ? 'block_disrupted' : 'strike_disrupted',
-        badge: 'DISRUPTED',
         actorId: s.actorId,
         message:
           s.def.kind === 'reflex'
@@ -288,7 +287,6 @@ function resolveCombat(state: CycleState): void {
         events.push({
           speedTimestamp: a.effectiveSpeed,
           type: 'strike_clash',
-          badge: 'CLASH',
           actorId: a.actorId,
           targetId: b.actorId,
           toPosition: a.targetPos,
@@ -316,7 +314,6 @@ function resolveCombat(state: CycleState): void {
     events.push({
       speedTimestamp: s.effectiveSpeed,
       type: 'block_whiff',
-      badge: 'WHIFF',
       actorId: s.actorId,
       fromPosition: s.originPos,
       toPosition: s.targetPos,
@@ -348,7 +345,6 @@ function resolveStrike(
     events.push({
       speedTimestamp: speed,
       type: 'strike_miss',
-      badge: 'WHIFF',
       actorId: strike.actorId,
       toPosition: strike.targetPos,
       message: `${attacker.name} swung into empty air at (${strike.targetPos.x}, ${strike.targetPos.y}). (WHIFF)`,
@@ -368,7 +364,6 @@ function resolveStrike(
     events.push({
       speedTimestamp: speed,
       type: 'strike_blocked',
-      badge: 'BLOCKED',
       actorId: strike.actorId,
       targetId: target.actorId,
       toPosition: strike.targetPos,
@@ -385,7 +380,6 @@ function resolveStrike(
   events.push({
     speedTimestamp: speed,
     type: breaksGuard ? 'strike_guard_break' : 'strike_hit',
-    badge: breaksGuard ? 'GUARD BREAK' : 'HIT',
     actorId: strike.actorId,
     targetId: target.actorId,
     toPosition: strike.targetPos,

@@ -56,13 +56,12 @@ describe('Guard Break (ADR 0007)', () => {
     expect(breakers.map((action) => action.id)).toEqual([HEAVY_STRIKE_ACTION.id]);
   });
 
-  it('lands a Heavy Strike through a frontal Block for full damage, with a GUARD BREAK badge', () => {
+  it('lands a Heavy Strike through a frontal Block for full damage, as a Guard Break', () => {
     const result = resolve([a(), b()], [act('a', 'strike_heavy', 'E'), act('b', 'block', 'W')]);
 
     expect(result.updatedCombatants.b?.health).toBe(100 - HEAVY_STRIKE_ACTION.damage);
     const guardBreak = result.events.find((e) => e.type === 'strike_guard_break');
     expect(guardBreak).toMatchObject({
-      badge: 'GUARD BREAK',
       actorId: 'a',
       targetId: 'b',
       damage: HEAVY_STRIKE_ACTION.damage,
@@ -102,7 +101,7 @@ describe('Guard Break (ADR 0007)', () => {
     const result = resolve([a(), b()], [act('a', 'strike_fast', 'E'), act('b', 'block', 'W')]);
 
     expect(result.updatedCombatants.b?.health).toBe(100);
-    expect(result.events.find((e) => e.type === 'strike_blocked')?.badge).toBe('BLOCKED');
+    expect(result.events.map((e) => e.type)).toContain('strike_blocked');
     expect(result.events.map((e) => e.type)).not.toContain('strike_guard_break');
     expect(result.updatedCombatants.a?.stagger).toBe(FAST_STRIKE_ACTION.staggerByOutcome.blocked);
   });
@@ -111,7 +110,7 @@ describe('Guard Break (ADR 0007)', () => {
     const blocker = warrior('b', { x: 4, y: 3 }, 'N');
     const result = resolve([a(), blocker], [act('a', 'strike_heavy', 'E'), act('b', 'block', 'N')]);
 
-    expect(result.events.find((e) => e.type === 'strike_hit')?.badge).toBe('HIT');
+    expect(result.events.map((e) => e.type)).toContain('strike_hit');
     expect(result.events.map((e) => e.type)).not.toContain('strike_guard_break');
     expect(result.updatedCombatants.b?.stagger).toBe(BLOCK_ACTION.staggerByOutcome.whiff);
   });

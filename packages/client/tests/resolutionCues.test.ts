@@ -42,13 +42,12 @@ function ofKind<K extends ResolutionCue['kind']>(
 }
 
 describe('scheduleResolutionCues', () => {
-  it('yields a badge cue for every event with a badge, all at the start of the Combat Cycle', () => {
+  it('yields one callouts cue at the start of the Combat Cycle, with only the local player\'s outcomes', () => {
     const events: ResolutionEvent[] = [
-      { speedTimestamp: 0.1, type: 'block_whiff', badge: 'WHIFF', actorId: 'b', actionId: 'block', message: '' },
+      { speedTimestamp: 0.1, type: 'block_whiff', actorId: 'b', actionId: 'block', message: '' },
       {
         speedTimestamp: 0.2,
         type: 'strike_hit',
-        badge: 'HIT',
         actorId: 'a',
         actionId: 'strike_fast',
         targetId: 'b',
@@ -57,16 +56,48 @@ describe('scheduleResolutionCues', () => {
         targetHealthAfter: 85,
         message: '',
       },
-      { speedTimestamp: 0.5, type: 'strike_disrupted', badge: 'DISRUPTED', actorId: 'b', actionId: 'strike_heavy', message: '' },
     ];
 
-    const badges = ofKind(scheduleResolutionCues(result(events), before), 'badge');
+    const asA = ofKind(scheduleResolutionCues(result(events), before, 'a'), 'callouts');
+    const asB = ofKind(scheduleResolutionCues(result(events), before, 'b'), 'callouts');
 
-    expect(badges.map((b) => b.badge).sort()).toEqual(['DISRUPTED', 'HIT', 'WHIFF']);
-    expect(badges.every((b) => b.atMs === 0)).toBe(true);
-    // A badge without a struck tile sits over its actor.
-    expect(badges.find((b) => b.badge === 'DISRUPTED')?.tile).toEqual({ x: 2, y: 1 });
-    expect(badges.find((b) => b.badge === 'HIT')?.tile).toEqual({ x: 2, y: 1 });
+    expect(asA).toEqual([{ kind: 'callouts', atMs: 0, callouts: [{ word: 'HIT', colour: 'green', damage: 15 }] }]);
+    expect(asB).toEqual([
+      {
+        kind: 'callouts',
+        atMs: 0,
+        callouts: [
+          { word: 'WHIFF', colour: 'grey' },
+          { word: 'HIT', colour: 'red', damage: 15 },
+        ],
+      },
+    ]);
+  });
+
+  it('yields an empty callouts cue when the local player had no exchange, so the last ones clear', () => {
+    const events: ResolutionEvent[] = [
+      { speedTimestamp: 0.2, type: 'strike_miss', actorId: 'a', actionId: 'strike_fast', message: '' },
+    ];
+
+    expect(ofKind(scheduleResolutionCues(result(events), before, 'b'), 'callouts')).toEqual([
+      { kind: 'callouts', atMs: 0, callouts: [] },
+    ]);
+  });
+
+  it('writes no outcome lines to the ticker', () => {
+    const events: ResolutionEvent[] = [
+      { speedTimestamp: 0.1, type: 'block_whiff', actorId: 'b', actionId: 'block', message: 'whiff' },
+      { speedTimestamp: 0.2, type: 'strike_blocked', actorId: 'a', targetId: 'b', message: 'blocked' },
+      { speedTimestamp: 0.2, type: 'strike_hit', actorId: 'a', targetId: 'b', damage: 15, message: 'hit' },
+      { speedTimestamp: 0.2, type: 'strike_clash', actorId: 'a', targetId: 'b', message: 'clash' },
+      { speedTimestamp: 0.2, type: 'strike_miss', actorId: 'a', message: 'miss' },
+      { speedTimestamp: 0.5, type: 'strike_guard_break', actorId: 'a', targetId: 'b', damage: 35, message: 'break' },
+      { speedTimestamp: 0.5, type: 'strike_disrupted', actorId: 'b', message: 'countered' },
+      { speedTimestamp: 0.1, type: 'block_disrupted', actorId: 'b', message: 'countered' },
+      { speedTimestamp: 0.35, type: 'step_bounce', actorId: 'a', message: 'bounce' },
+    ];
+
+    expect(ofKind(scheduleResolutionCues(result(events), before, 'a'), 'log')).toEqual([]);
   });
 
   it('lands a health change at its strike time', () => {
@@ -74,7 +105,7 @@ describe('scheduleResolutionCues', () => {
       {
         speedTimestamp: 0.5,
         type: 'strike_guard_break',
-        badge: 'GUARD BREAK',
+       
         actorId: 'a',
         actionId: 'strike_heavy',
         targetId: 'b',
@@ -85,7 +116,7 @@ describe('scheduleResolutionCues', () => {
       },
     ];
 
-    const cues = scheduleResolutionCues(result(events), before);
+    const cues = scheduleResolutionCues(result(events), before, 'a');
     const [strike] = ofKind(cues, 'strike');
     const [health] = ofKind(cues, 'health');
 
@@ -98,7 +129,7 @@ describe('scheduleResolutionCues', () => {
       {
         speedTimestamp: 0.2,
         type: 'strike_blocked',
-        badge: 'BLOCKED',
+       
         actorId: 'a',
         actionId: 'strike_fast',
         targetId: 'b',
@@ -114,7 +145,8 @@ describe('scheduleResolutionCues', () => {
           a: { actorId: 'a', actionId: 'strike_fast', direction: 'E', effectiveSpeed: 0.2, windUpTime: 0.15 },
         },
       },
-      before
+      before,
+      'a'
     );
 
     expect(ofKind(cues, 'strike')).toEqual([
@@ -131,7 +163,7 @@ describe('scheduleResolutionCues', () => {
       {
         speedTimestamp: 0.2,
         type: 'strike_hit',
-        badge: 'HIT',
+       
         actorId: 'a',
         actionId: 'strike_fast',
         targetId: 'b',
@@ -143,7 +175,7 @@ describe('scheduleResolutionCues', () => {
       { speedTimestamp: 0.2, type: 'combatant_defeat', actorId: 'a', targetId: 'b', message: '' },
     ];
 
-    const cues = scheduleResolutionCues(result(events), before);
+    const cues = scheduleResolutionCues(result(events), before, 'a');
     const healthIndex = cues.findIndex((c) => c.kind === 'health');
     const defeatIndex = cues.findIndex((c) => c.kind === 'defeat');
 
@@ -151,30 +183,26 @@ describe('scheduleResolutionCues', () => {
     expect(healthIndex).toBeLessThan(defeatIndex);
   });
 
-  it('plays a Disrupted Block as a knocked-aside guard with the DISRUPTED badge at its actor', () => {
+  it('plays a Countered Block as a knocked-aside guard', () => {
     const events: ResolutionEvent[] = [
-      { speedTimestamp: 0.1, type: 'block_disrupted', badge: 'DISRUPTED', actorId: 'b', actionId: 'block', message: 'b knocked aside' },
+      { speedTimestamp: 0.1, type: 'block_disrupted', actorId: 'b', actionId: 'block', message: 'b knocked aside' },
     ];
 
-    const cues = scheduleResolutionCues(result(events), before);
+    const cues = scheduleResolutionCues(result(events), before, 'b');
 
-    expect(ofKind(cues, 'badge')).toEqual([
-      { kind: 'badge', atMs: 0, badge: 'DISRUPTED', tile: { x: 2, y: 1 } },
-    ]);
     expect(ofKind(cues, 'guard_disrupted')).toEqual([
       { kind: 'guard_disrupted', atMs: 100, combatantId: 'b' },
     ]);
     expect(ofKind(cues, 'guard')).toEqual([]);
-    expect(ofKind(cues, 'log')).toEqual([{ kind: 'log', atMs: 100, message: 'b knocked aside' }]);
   });
 
   it('turns a combatant whose Facing changed, even without moving', () => {
     const updated = { ...before, b: { ...warrior('b'), position: { x: 2, y: 1 }, facing: 'N' as const } };
     const events: ResolutionEvent[] = [
-      { speedTimestamp: 0.1, type: 'block_whiff', badge: 'WHIFF', actorId: 'b', actionId: 'block', message: '' },
+      { speedTimestamp: 0.1, type: 'block_whiff', actorId: 'b', actionId: 'block', message: '' },
     ];
 
-    const turns = ofKind(scheduleResolutionCues(result(events, updated), before), 'turn');
+    const turns = ofKind(scheduleResolutionCues(result(events, updated), before, 'a'), 'turn');
 
     expect(turns).toEqual([{ kind: 'turn', atMs: 0, combatantId: 'b', facing: 'N' }]);
   });
@@ -182,10 +210,10 @@ describe('scheduleResolutionCues', () => {
   it('schedules nothing past the end of the Combat Cycle, and settles last', () => {
     const events: ResolutionEvent[] = [
       { speedTimestamp: 1.9, type: 'step_move', actorId: 'a', fromPosition: { x: 1, y: 1 }, toPosition: { x: 1, y: 2 }, message: '' },
-      { speedTimestamp: 2.4, type: 'strike_disrupted', badge: 'DISRUPTED', actorId: 'b', actionId: 'strike_heavy', message: '' },
+      { speedTimestamp: 2.4, type: 'strike_disrupted', actorId: 'b', actionId: 'strike_heavy', message: '' },
     ];
 
-    const cues = scheduleResolutionCues(result(events), before);
+    const cues = scheduleResolutionCues(result(events), before, 'a');
 
     expect(cues.every((c) => c.atMs >= 0 && c.atMs <= COMBAT_CYCLE_MS)).toBe(true);
     expect(cues.at(-1)).toEqual({ kind: 'settle', atMs: COMBAT_CYCLE_MS });
@@ -196,7 +224,7 @@ describe('scheduleResolutionCues', () => {
       { speedTimestamp: 0.35, type: 'step_move', actorId: 'a', fromPosition: { x: 1, y: 1 }, toPosition: { x: 1, y: 2 }, message: 'a moved' },
     ];
 
-    const cues = scheduleResolutionCues(result(events), before);
+    const cues = scheduleResolutionCues(result(events), before, 'a');
     const times = cues.map((c) => c.atMs);
 
     expect(times).toEqual([...times].sort((x, y) => x - y));
