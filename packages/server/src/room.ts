@@ -3,7 +3,9 @@ import {
   Combatant,
   Direction,
   GameState,
+  getNeighbor,
   HOLD,
+  isWithinBounds,
   normalizeAction,
   NormalizedAction,
   PhaseType,
@@ -24,6 +26,8 @@ export interface PlayerTransport {
 }
 
 const SOCKET_OPEN = 1;
+
+const OPPOSITE: Record<Direction, Direction> = { N: 'S', S: 'N', E: 'W', W: 'E' };
 
 const STARTING_SPAWNS: Array<{ pos: { x: number; y: number }; facing: Direction }> = [
   { pos: { x: 1, y: 3 }, facing: 'E' },
@@ -54,6 +58,8 @@ export class GameRoom {
   private queuedActions: Record<string, QueuedAction> = {};
   private lockedInPlayers: Set<string> = new Set();
   private humanCommitted: Set<string> = new Set();
+  /** The Warrior who asked for each Training Dummy, so it stands next to them. */
+  private dummyRequesters: Map<string, string> = new Map();
 
   private planningStartTime = 0;
   private hardDeadlineAt = 0;
@@ -87,6 +93,27 @@ export class GameRoom {
       }
     }
     return { pos: { x: 0, y: 0 }, facing: 'E' };
+  }
+
+  /**
+   * A free tile next to the requesting Warrior, the one their Facing points at first,
+   * with the Training Dummy facing back at them. Undefined if the requester is gone or boxed in.
+   */
+  private spawnBesideRequester(
+    requesterId: string | undefined,
+    occupied: Set<string>
+  ): { pos: { x: number; y: number }; facing: Direction } | undefined {
+    const requester = requesterId ? this.combatants[requesterId] : undefined;
+    if (!requester) return undefined;
+
+    const sides: Direction[] = [requester.facing, 'N', 'E', 'S', 'W'];
+    for (const side of sides) {
+      const pos = getNeighbor(requester.position, side);
+      if (!isWithinBounds(pos, this.gridWidth, this.gridHeight)) continue;
+      if (occupied.has(`${pos.x},${pos.y}`)) continue;
+      return { pos, facing: OPPOSITE[side] };
+    }
+    return undefined;
   }
 
   public recordPlayerRtt(playerId: string, rttMs: number): void {
@@ -190,7 +217,8 @@ export class GameRoom {
     return playerId;
   }
 
-  public addBot(isDummy = false): string {
+  /** `requesterId` is the Warrior who asked; a Training Dummy is placed next to them. */
+  public addBot(isDummy = false, requesterId?: string): string {
     const botId = `bot_${Math.random().toString(36).substring(2, 7)}`;
     const botNum = Object.values(this.combatants).filter((c) => c.isBot).length + 1;
 
@@ -214,7 +242,9 @@ export class GameRoom {
           { pos: { x: 1, y: 5 }, facing: 'E' },
           ...STARTING_SPAWNS,
         ];
-    const spawn = this.findFreeSpawn(candidateSpawns, occupied);
+    const spawn =
+      (isDummy ? this.spawnBesideRequester(requesterId, occupied) : undefined) ??
+      this.findFreeSpawn(candidateSpawns, occupied);
 
     const botCombatant: Combatant = {
       id: botId,
@@ -231,6 +261,9 @@ export class GameRoom {
       isDummy,
     };
     this.combatants[botId] = botCombatant;
+    if (isDummy && requesterId) {
+      this.dummyRequesters.set(botId, requesterId);
+    }
 
     if (this.phase === 'planning') {
       this.lockInBot(botCombatant);
@@ -262,6 +295,7 @@ export class GameRoom {
       this.isResolving = false;
       this.phase = 'waiting';
       this.combatants = {};
+      this.dummyRequesters.clear();
       this.queuedActions = {};
       this.lockedInPlayers.clear();
       this.humanCommitted.clear();
@@ -420,7 +454,9 @@ export class GameRoom {
         { pos: { x: 3, y: 3 }, facing: 'W' },
         ...STARTING_SPAWNS,
       ];
-      const spawn = this.findFreeSpawn(preferred, occupied);
+      const spawn =
+        this.spawnBesideRequester(this.dummyRequesters.get(c.id), occupied) ??
+        this.findFreeSpawn(preferred, occupied);
       occupied.add(`${spawn.pos.x},${spawn.pos.y}`);
       c.position = spawn.pos;
       c.facing = spawn.facing;
