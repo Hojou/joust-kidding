@@ -1,0 +1,944 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE · What does the in-match HUD keep, and where? (#64)</title>
+<!--
+  PROTOTYPE, throwaway. For "What does the in-match HUD keep, and where?" (Hojou/joust-kidding #64).
+  Plan: three HUD layouts (A, B, C) plus a rough copy of today's HUD on main (0), switchable with ?variant= and the
+  floating bar at the bottom (or the ← → keys). Every layout plays the same scripted Combat Cycles on a stand-in Map
+  (not the real renderer or resolution). WASD / U I O / Space set your Plan for real, so the Plan display, the one
+  timer and the Locked Moment can be felt. Not game code.
+-->
+<style>
+  :root {
+    --ink:#1d2330; --muted:#6b7385; --line:#e3e6ee; --bg:#f6f7fa;
+    --g:#4ade80; --r:#f87171; --n:#cbd5e1;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); overflow:hidden; }
+  .page { display:grid; grid-template-columns:1fr 400px; height:100vh; }
+  .stageWrap { position:relative; overflow:hidden; background:#0b0d12; }
+  .frame { position:absolute; left:0; top:0; width:1280px; height:720px; transform-origin:0 0; overflow:hidden;
+    background:#11141a; color:#f0f3f6; font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .frame canvas { position:absolute; inset:0; }
+  #overhead, #hud { position:absolute; inset:0; pointer-events:none; }
+  #hud .click, #hud button { pointer-events:auto; }
+  #overhead > div { position:absolute; left:0; top:0; transform:translate(-50%, -100%); display:flex; flex-direction:column; align-items:center; gap:3px; white-space:nowrap; }
+
+  /* Side panel (outside the game, light) */
+  .side { overflow-y:auto; padding:14px 16px 90px; border-left:1px solid var(--line); }
+  .banner { background:#fff6dc; border:1px solid #f0dc9c; padding:6px 10px; border-radius:6px; font-size:12px; color:#6b5a1e; }
+  h1 { font-size:19px; margin:10px 0 4px; }
+  h2 { font-size:14px; margin:0 0 6px; }
+  .lede { margin:0 0 10px; color:var(--muted); font-size:13px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:12px; }
+  .card ul, .card ol { margin:0; padding-left:18px; font-size:13px; }
+  .card li { margin:2px 0; }
+  .card.rec { border-color:#9ad3a8; background:#f3fbf5; }
+  kbd { display:inline-block; padding:0 5px; border:1px solid #cfd4de; border-bottom-width:2px; border-radius:4px; font:12px ui-monospace, monospace; background:#fafbfc; }
+  .side button { font:inherit; font-size:12px; padding:3px 8px; border:1px solid #cfd4de; border-radius:6px; background:#fff; cursor:pointer; }
+  .side button:hover { border-color:var(--ink); }
+  .side button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:5px 0; }
+  .muted { color:var(--muted); } .small { font-size:12px; }
+  table.cmp { border-collapse:collapse; width:100%; font-size:11.5px; }
+  table.cmp th, table.cmp td { border-top:1px solid var(--line); padding:3px 4px; text-align:left; vertical-align:top; }
+  table.cmp th { color:var(--muted); font-weight:600; width:76px; }
+  table.cmp td.cur { background:#eef4ff; }
+  table.cmp thead th { border-top:0; color:var(--ink); }
+  .devside button { margin:2px 0; }
+
+  /* Floating variant switcher: deliberately not part of the design being judged. */
+  .switcher { position:fixed; left:calc((100vw - 400px) / 2); bottom:12px; transform:translateX(-50%); display:flex; align-items:center; gap:6px;
+    background:#fff; color:#111; padding:5px 8px; border-radius:999px; box-shadow:0 4px 18px rgba(0,0,0,.45); z-index:100; font-size:13px; }
+  .switcher button { background:#2a2a2a; color:#fff; border:0; border-radius:999px; width:28px; height:28px; padding:0; cursor:pointer; }
+  .switcher .lbl { min-width:250px; text-align:center; font-weight:700; }
+
+  /* ---------- Shared game pieces ---------- */
+  .slot { display:flex; flex-direction:column; align-items:center; gap:3px; background:#1e293b; padding:7px 12px; border-radius:12px;
+    border:2px solid transparent; min-width:104px; position:relative; }
+  .slot .key { font-size:10px; background:rgba(255,255,255,.15); padding:1px 6px; border-radius:4px; color:#cbd5e1; }
+  .slot .nm { font-size:14px; font-weight:700; }
+  .slot .sp { font-size:10px; color:#94a3b8; }
+  .slot .sp .stg { color:#f87171; }
+  .slot.sel { border-color:var(--ac); background:color-mix(in srgb, var(--ac) 28%, #0f172a); }
+  .co-box { display:flex; flex-direction:column; align-items:center; gap:6px; min-height:0; }
+  .co { background:rgba(15,23,42,.92); border:2px solid currentColor; border-radius:10px; padding:3px 16px; font-size:20px; font-weight:900;
+    letter-spacing:1px; animation:coIn .15s ease-out; }
+  .co.green { color:var(--g); } .co.red { color:var(--r); } .co.grey { color:var(--n); }
+  .co.big { font-size:28px; padding:4px 26px; background:rgba(127,29,29,.92); }
+  @keyframes coIn { from { opacity:0; transform:scale(.85); } to { opacity:1; transform:scale(1); } }
+  .vignette { position:absolute; inset:0; box-shadow:inset 0 0 140px 50px rgba(239,68,68,.5); opacity:0; transition:opacity .3s; }
+  .vignette.on { opacity:1; animation:vig 1.2s infinite alternate; }
+  @keyframes vig { from { box-shadow:inset 0 0 90px 25px rgba(239,68,68,.3); } to { box-shadow:inset 0 0 150px 60px rgba(239,68,68,.6); } }
+  .roundBanner { position:absolute; left:50%; top:38%; transform:translate(-50%,-50%); text-align:center; background:rgba(15,23,42,.92);
+    border:2px solid #fbbf24; border-radius:16px; padding:12px 34px; }
+  .roundBanner b { display:block; font-size:30px; color:#fbbf24; letter-spacing:2px; }
+  .roundBanner span { color:#cbd5e1; font-size:14px; }
+  .bar { height:10px; background:#090d16; border-radius:99px; overflow:hidden; border:1px solid rgba(255,255,255,.12); }
+  .bar > div { height:100%; background:#22c55e; border-radius:99px; transition:width .3s; }
+  .bar > div.low { background:#ef4444; }
+  .bar > div.enemy { background:#f59e0b; }
+  .bar > div.dead { background:#475569; }
+
+  /* ---------- 0 · Today (rough copy of main) ---------- */
+  .t-pacing { position:absolute; left:0; top:0; right:0; height:6px; background:rgba(15,23,42,.7); }
+  .t-pacing > div { height:100%; background:linear-gradient(90deg,#3b82f6,#60a5fa,#38bdf8); }
+  .t-pacing > div.res { background:linear-gradient(90deg,#ec4899,#f43f5e); }
+  .t-top { position:absolute; left:20px; right:20px; top:20px; display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
+  .t-left { display:flex; flex-direction:column; gap:10px; }
+  .pill { background:rgba(22,27,34,.85); padding:6px 14px; border-radius:99px; border:1px solid rgba(255,255,255,.1); font-weight:700; font-size:13px; width:fit-content; }
+  .pill .ping { color:#4ade80; font-size:11px; }
+  .t-card { background:rgba(15,23,42,.94); border:2px solid rgba(59,130,246,.4); border-radius:14px; padding:10px 16px; width:300px; display:flex; flex-direction:column; gap:8px; }
+  .t-card.danger { border-color:#ef4444; box-shadow:0 0 24px rgba(239,68,68,.5); }
+  .t-card .hd { display:flex; justify-content:space-between; font-size:14px; }
+  .t-card .hd b:first-child { color:#93c5fd; }
+  .t-card .hd .hp b { color:#22c55e; font-size:20px; }
+  .t-card .hd .hp.low b { color:#ef4444; }
+  .t-card .bar { height:16px; position:relative; }
+  .t-card .notch { position:absolute; top:0; bottom:0; width:2px; background:rgba(9,13,22,.9); }
+  .t-card .st { display:flex; justify-content:space-between; font-size:11px; }
+  .t-card .badge { font-weight:700; padding:3px 8px; border-radius:6px; background:rgba(34,197,94,.15); color:#4ade80; border:1px solid rgba(34,197,94,.3); }
+  .t-card .badge.warning { background:rgba(245,158,11,.18); color:#fbbf24; border-color:rgba(245,158,11,.35); }
+  .t-card .badge.critical { background:rgba(239,68,68,.25); color:#f87171; border-color:rgba(239,68,68,.6); }
+  .t-card .st .hits { color:#94a3b8; font-weight:700; }
+  .t-cycle { display:flex; flex-direction:column; align-items:center; background:rgba(22,27,34,.9); border:2px solid #3b82f6; border-radius:16px; padding:10px 24px; }
+  .t-cycle .lbl { font-size:11px; text-transform:uppercase; color:#94a3b8; font-weight:600; }
+  .t-cycle .secs { font-size:32px; font-weight:800; color:#60a5fa; line-height:1; margin:4px 0; }
+  .t-cycle .tag { font-size:12px; font-weight:600; padding:2px 8px; border-radius:6px; background:#1e3a8a; color:#93c5fd; }
+  .t-cycle.res { border-color:#ec4899; } .t-cycle.res .secs { color:#f472b6; } .t-cycle.res .tag { background:#831843; color:#f472b6; }
+  .t-right { display:flex; flex-direction:column; align-items:flex-end; gap:8px; }
+  .t-btns { display:flex; gap:8px; }
+  .gbtn { background:#1e293b; color:#f8fafc; border:1px solid rgba(255,255,255,.15); padding:7px 12px; border-radius:8px; font-weight:600; font-size:12px; cursor:pointer; font-family:inherit; }
+  .gbtn:hover { background:#334155; }
+  .gbtn.pri { background:#2563eb; border-color:#3b82f6; }
+  .gbtn.gone { text-decoration:line-through; opacity:.7; }
+  .t-roster { background:rgba(15,23,42,.9); border:1px solid rgba(255,255,255,.12); border-radius:12px; padding:8px 12px; min-width:220px; display:flex; flex-direction:column; gap:6px; }
+  .t-roster .rt { font-size:10px; font-weight:800; text-transform:uppercase; color:#94a3b8; letter-spacing:.8px; display:flex; justify-content:space-between; border-bottom:1px solid rgba(255,255,255,.08); }
+  .t-roster .ri { font-size:11px; display:flex; flex-direction:column; gap:2px; }
+  .t-roster .ri .h { display:flex; justify-content:space-between; font-weight:700; }
+  .t-roster .ri .h.self { color:#60a5fa; }
+  .t-roster .bar { height:6px; border:0; }
+  .t-ticker { position:absolute; left:20px; bottom:150px; max-width:330px; display:flex; flex-direction:column; gap:6px; }
+  .t-ticker > div { background:rgba(15,23,42,.85); padding:6px 12px; border-radius:8px; font-size:12px; border-left:3px solid #3b82f6; animation:fadeOut 4s forwards; }
+  @keyframes fadeOut { 0% { opacity:1; } 80% { opacity:1; } 100% { opacity:0; transform:translateY(-10px); } }
+  .t-bottom { position:absolute; left:0; right:0; bottom:20px; display:flex; flex-direction:column; align-items:center; }
+  .t-bottom .co-box { margin-bottom:10px; }
+  .retreat { background:rgba(185,28,28,.95); color:#fef2f2; border:2px solid #ef4444; border-radius:12px; padding:7px 18px; font-size:13px; font-weight:800; margin-bottom:8px; }
+  .t-dock { background:rgba(15,23,42,.92); border:1px solid rgba(255,255,255,.12); border-radius:20px; padding:10px 14px; display:flex; align-items:center; gap:10px; }
+  .t-dock .slot { min-width:90px; padding:7px 10px; }
+  .t-dock .slot.sel { border-color:#3b82f6; background:#1e3a8a; }
+  .dpad { display:grid; grid-template-columns:repeat(3,26px); grid-template-rows:repeat(3,26px); gap:3px; }
+  .dpad span { background:#1e293b; border:1px solid rgba(255,255,255,.1); border-radius:5px; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; }
+  .dpad span.on { background:#3b82f6; }
+  .dpad i { display:block; }
+  .t-cancel { border:2px solid rgba(239,68,68,.4); background:#1e293b; border-radius:12px; padding:7px 10px; text-align:center; font-size:12px; color:#f87171; font-weight:700; }
+  .t-badge { background:#1e293b; border:1px solid rgba(255,255,255,.15); color:#94a3b8; padding:12px 16px; border-radius:12px; font-size:13px; font-weight:700; min-width:180px; text-align:center; }
+  .t-badge.active { background:#059669; border-color:#10b981; color:#fff; }
+  .t-badge.queued { background:#b45309; border-color:#f59e0b; color:#fef3c7; }
+  .oh-t-label { background:rgba(30,58,138,.9); border:2px solid #60a5fa; border-radius:8px; padding:1px 8px; font-size:11px; font-weight:700; }
+  .oh-t-label.other { background:rgba(30,41,59,.9); border-color:#94a3b8; }
+  .oh-t-label.crit { background:rgba(185,28,28,.95); border-color:#ef4444; }
+  .oh-t-label.dead { background:rgba(15,23,42,.85); border-color:#475569; color:#94a3b8; }
+  .oh-t-note { border:3px solid; border-radius:10px; padding:2px 10px; font-size:15px; font-weight:900; }
+  .oh-t-note.action { background:rgba(30,58,138,.96); border-color:#60a5fa; }
+  .oh-t-note.hit { background:rgba(185,28,28,.96); border-color:#ef4444; }
+  .oh-t-note.blocked { background:rgba(14,116,144,.96); border-color:#06b6d4; }
+  .oh-t-tele { border:2px dashed; border-radius:8px; padding:1px 8px; font-size:12px; font-weight:800; background:rgba(15,23,42,.8); }
+
+  /* ---------- A · Cockpit ---------- */
+  .a-bottom { position:absolute; left:0; right:0; bottom:16px; display:flex; flex-direction:column; align-items:center; gap:10px; }
+  .a-dock { display:flex; align-items:stretch; gap:10px; background:rgba(15,23,42,.92); border:1px solid rgba(255,255,255,.12); border-radius:18px; padding:9px 12px; }
+  .a-hp { width:170px; display:flex; flex-direction:column; justify-content:center; gap:6px; padding-right:10px; border-right:1px solid rgba(255,255,255,.1); }
+  .a-hp .top { display:flex; justify-content:space-between; align-items:baseline; font-size:13px; }
+  .a-hp .top b { color:#93c5fd; }
+  .a-hp .top span { font-size:20px; font-weight:900; color:#22c55e; }
+  .a-hp.low .top span { color:#ef4444; }
+  .a-hp .bar { height:14px; }
+  .a-slots { display:flex; gap:8px; }
+  .a-slots.dim, .c-dock.dim .slot, .b-dock.dim { opacity:.3; }
+  .a-plan { width:250px; display:flex; flex-direction:column; justify-content:center; gap:5px; padding-left:10px; border-left:1px solid rgba(255,255,255,.1); }
+  .a-plan .what { font-size:16px; font-weight:800; }
+  .a-plan.locked .what { color:#94a3b8; }
+  .a-plan .sub { font-size:11px; color:#94a3b8; display:flex; justify-content:space-between; }
+  .a-plan .sub .next { color:#fbbf24; font-weight:700; }
+  .timer { position:relative; height:12px; border-radius:6px; background:#0b1020; overflow:hidden; border:1px solid rgba(255,255,255,.12); }
+  .timer .lock { position:absolute; left:0; top:0; bottom:0; background:repeating-linear-gradient(45deg,#475569 0 4px,#1e293b 4px 8px); }
+  .timer .fill { position:absolute; left:0; top:0; bottom:0; background:rgba(96,165,250,.85); }
+  .timer i { position:absolute; top:0; bottom:0; width:2px; background:rgba(11,16,32,.9); }
+  .a-plan.locked .timer .fill { background:rgba(148,163,184,.5); }
+  .a-toast { position:absolute; left:50%; top:16px; transform:translateX(-50%); display:flex; flex-direction:column; align-items:center; gap:4px; }
+  .a-toast > div { background:rgba(15,23,42,.85); border:1px solid rgba(255,255,255,.12); padding:4px 14px; border-radius:99px; font-size:13px; color:#cbd5e1; animation:fadeOut 3s forwards; }
+  .devhint { position:absolute; right:12px; bottom:10px; font-size:11px; color:#475569; }
+  .devdrawer { position:absolute; right:12px; top:12px; background:rgba(2,6,23,.95); border:1px dashed #64748b; border-radius:10px; padding:8px 10px; display:flex; flex-direction:column; gap:6px; font-size:11px; color:#94a3b8; }
+  .oh-a { display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; font-weight:700; color:#e2e8f0; text-shadow:0 1px 2px #000; }
+  .oh-a .bar { width:54px; height:6px; border:0; }
+  .oh-a.dead { color:#64748b; }
+
+  /* ---------- B · Arena frame ---------- */
+  .b-you { position:absolute; left:20px; top:18px; width:380px; }
+  .b-you .nm { display:flex; justify-content:space-between; align-items:baseline; font-weight:800; font-size:15px; color:#93c5fd; }
+  .b-you .nm span { font-size:22px; color:#22c55e; }
+  .b-you.low .nm span { color:#ef4444; }
+  .b-you .bar { height:20px; border-radius:4px; transform:skewX(-12deg); }
+  .b-you .bar > div { border-radius:2px; }
+  .chip { display:inline-block; margin-top:4px; font-size:11px; font-weight:800; color:#fbbf24; border:1px solid #b45309; border-radius:5px; padding:0 6px; background:rgba(120,53,15,.5); }
+  .b-others { position:absolute; right:20px; top:18px; width:280px; display:flex; flex-direction:column; gap:7px; }
+  .b-others .o .nm { display:flex; justify-content:space-between; font-size:12px; font-weight:700; color:#e2e8f0; }
+  .b-others .o .bar { height:10px; border-radius:3px; transform:skewX(12deg); }
+  .b-others .o.dead .nm { color:#64748b; text-decoration:line-through; }
+  .b-clock { position:absolute; left:50%; top:14px; transform:translateX(-50%); width:300px; display:flex; flex-direction:column; align-items:center; gap:4px;
+    background:rgba(15,23,42,.92); border:1px solid rgba(255,255,255,.14); border-radius:14px; padding:8px 14px; }
+  .b-clock .beats { display:flex; gap:10px; }
+  .b-clock .beats i { width:14px; height:14px; border-radius:50%; background:#1e293b; border:2px solid #475569; }
+  .b-clock .beats i.on { background:#60a5fa; border-color:#93c5fd; }
+  .b-clock .what { font-size:17px; font-weight:800; }
+  .b-clock.locked .what { color:#94a3b8; }
+  .b-clock .timer { width:100%; }
+  .b-clock.locked .timer .fill { background:rgba(148,163,184,.5); }
+  .b-clock .sub { font-size:11px; color:#94a3b8; } .b-clock .sub .next { color:#fbbf24; font-weight:700; }
+  .b-gear { position:absolute; right:310px; top:18px; width:30px; height:30px; border-radius:8px; background:#1e293b; color:#94a3b8; border:1px solid rgba(255,255,255,.15); cursor:pointer; font-size:15px; }
+  .b-menu { position:absolute; right:310px; top:54px; background:#0f172a; border:1px solid rgba(255,255,255,.2); border-radius:10px; padding:6px; display:flex; flex-direction:column; gap:4px; }
+  .b-log { position:absolute; left:20px; bottom:20px; width:260px; display:flex; flex-direction:column; gap:2px; font-size:11.5px; color:#94a3b8; }
+  .b-log .h { font-size:10px; text-transform:uppercase; letter-spacing:.8px; color:#475569; font-weight:800; }
+  .b-defeated { position:absolute; inset:0; background:rgba(2,6,23,.45); display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  .b-defeated b { font-size:64px; font-weight:900; color:#f87171; letter-spacing:6px; text-shadow:0 4px 20px #000; }
+  .b-defeated span { color:#cbd5e1; }
+  .b-bottom { position:absolute; left:0; right:0; bottom:16px; display:flex; flex-direction:column; align-items:center; gap:10px; }
+  .b-dock { display:flex; gap:8px; background:rgba(15,23,42,.92); border:1px solid rgba(255,255,255,.12); border-radius:18px; padding:9px 12px; }
+  .oh-b { font-size:11px; font-weight:700; color:#e2e8f0; text-shadow:0 1px 2px #000; }
+  .oh-b.dead { color:#64748b; }
+
+  /* ---------- C · Map first ---------- */
+  .c-bottom { position:absolute; left:0; right:0; bottom:16px; display:flex; flex-direction:column; align-items:center; gap:10px; }
+  .c-dock { position:relative; display:flex; gap:8px; background:rgba(15,23,42,.92); border:1px solid rgba(255,255,255,.12); border-radius:18px; padding:13px 12px 9px; overflow:hidden; }
+  .c-dock .edge { position:absolute; left:0; right:0; top:0; height:5px; background:#0b1020; }
+  .c-dock .edge .lock { position:absolute; left:0; top:0; bottom:0; background:repeating-linear-gradient(45deg,#475569 0 3px,#1e293b 3px 6px); }
+  .c-dock .edge .fill { position:absolute; left:0; top:0; bottom:0; background:#60a5fa; }
+  .c-dock.locked .edge .fill { background:#94a3b8; }
+  .c-dock .slot.sel { box-shadow:0 0 18px color-mix(in srgb, var(--ac) 60%, transparent); }
+  .c-dock.locked .slot.sel { opacity:.65; }
+  .c-dock .slot.ghost { border-style:dashed; border-color:#fbbf24; }
+  .c-dock .arr { position:absolute; right:6px; top:4px; font-size:18px; font-weight:900; color:#fff; }
+  .c-hold { display:flex; flex-direction:column; justify-content:center; align-items:center; min-width:62px; border-radius:12px; background:#1e293b; border:2px solid transparent; font-size:12px; font-weight:700; color:#cbd5e1; }
+  .c-hold.sel { border-color:#94a3b8; }
+  .c-hold .key { font-size:10px; background:rgba(255,255,255,.15); padding:1px 6px; border-radius:4px; margin-bottom:3px; }
+  .c-sub { height:16px; font-size:12px; color:#94a3b8; margin-top:-6px; }
+  .c-sub .next { color:#fbbf24; font-weight:700; }
+  .oh-c { display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; font-weight:700; color:#e2e8f0; text-shadow:0 1px 2px #000; }
+  .oh-c .bar { width:60px; height:7px; border:0; }
+  .oh-c.self .bar { width:84px; height:10px; }
+  .oh-c .icon { font-size:22px; line-height:1; animation:coIn .12s; }
+  .oh-c .defeated { color:#f87171; font-weight:900; font-size:14px; letter-spacing:1px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="stageWrap" id="stageWrap">
+    <div class="frame" id="frame">
+      <canvas id="board" width="1280" height="720"></canvas>
+      <div id="overhead"></div>
+      <div id="hud"></div>
+    </div>
+  </div>
+  <aside class="side">
+    <div class="banner"><b>PROTOTYPE, throwaway.</b> For #64. A stand-in Map with scripted Combat Cycles, not the real game.</div>
+    <h1>What does the in-match HUD keep, and where?</h1>
+    <p class="lede">Flip layouts with the bar at the bottom or <kbd>←</kbd> <kbd>→</kbd>. Set your Plan for real with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> and <kbd>U</kbd> <kbd>I</kbd> <kbd>O</kbd> (same key again: back to Step), <kbd>Space</kbd> for Hold. Pressing during the Locked Moment sets the next Plan. The outcomes are scripted; your Plan doesn't change them.</p>
+
+    <div class="card">
+      <h2 id="vName"></h2>
+      <ul id="vNotes"></ul>
+    </div>
+
+    <div class="card">
+      <h2>Play</h2>
+      <div class="row small"><span class="muted">Situation</span> <span id="scenBtns" class="row" style="margin:0"></span></div>
+      <div class="row small"><span class="muted">RTT</span> <span id="rttBtns" class="row" style="margin:0"></span></div>
+      <div class="row small"><span class="muted">Speed</span> <span id="speedBtns" class="row" style="margin:0"></span> <button id="pauseBtn">Pause</button></div>
+      <div class="small muted" id="scenDesc"></div>
+    </div>
+
+    <div class="card devside" id="devSide" style="display:none">
+      <h2>Dev panel (layout C keeps it off the play screen)</h2>
+      <div class="small muted">In the game this would be a lobby screen or a <code>?dev</code> page, not the match HUD.</div>
+      <div class="row"><button data-dev="dummy">+ Training Dummy</button><button data-dev="bot">+ Sparring Bot</button><button data-dev="restart">Restart Round</button></div>
+      <div class="small muted" id="devPing"></div>
+    </div>
+
+    <div class="card rec">
+      <h2>Recommendation: A · Cockpit</h2>
+      <ul>
+        <li>In a 2s Combat Cycle you read the outcome and set the next Plan in the same moment. A puts the callouts, your HP, the Speeds, the Plan and its one timer in one band at the bottom, so you never look to the top of the screen.</li>
+        <li>DEFEATED is your outcome, so it goes where your outcomes go: the callout spot.</li>
+        <li>The Map stays clear and the top stays empty for later things such as a shard count.</li>
+        <li>With no roster, nothing on screen gives away a hidden fighter once fog of war arrives. Others' HP shows over them.</li>
+        <li>The ticker has nothing left to do now that outcomes have left it. The rare remaining events (someone joins or leaves) become a toast.</li>
+        <li>Dev controls stay one key away (<kbd>`</kbd>) for testing, but they no longer compete with the game.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>Side by side</h2>
+      <table class="cmp" id="cmp"></table>
+    </div>
+
+    <div class="card">
+      <h2>Questions</h2>
+      <ol>
+        <li>Go with A, or take something from B or C (for example C's dock as the Plan display, with no Plan text)?</li>
+        <li>Drop the roster, so other fighters' HP shows only over them?</li>
+        <li>Dev controls behind <kbd>`</kbd> on the play screen (A), or off it entirely (C)?</li>
+        <li>Show your Stagger by adding it to the dock's Speeds ("0.20s +0.15")?</li>
+      </ol>
+    </div>
+  </aside>
+</div>
+
+<div class="switcher">
+  <button id="prevV" title="Previous layout (←)">◀</button>
+  <span class="lbl" id="vLbl"></span>
+  <button id="nextV" title="Next layout (→)">▶</button>
+</div>
+
+<script>
+'use strict';
+/* =====================================================================================
+ * Game stand-in: real Action Speeds, damage and Stagger values; scripted outcomes.
+ * ===================================================================================== */
+const CYCLE = 2000, MARGIN = 60, IMPACT_MS = 380;
+const DIRS = { N:[0,-1], E:[1,0], S:[0,1], W:[-1,0] };
+const ARROW = { N:'↑', E:'→', S:'↓', W:'←' };
+const ACT = {
+  step:  { name:'Step',         icon:'🚶', key:'WASD', speed:0.35, dmg:0,  col:'#3b82f6', stagger:true },
+  fast:  { name:'Fast Strike',  icon:'⚡', key:'U',    speed:0.20, dmg:15, col:'#f59e0b', stagger:true },
+  heavy: { name:'Heavy Strike', icon:'💥', key:'I',    speed:0.50, dmg:35, col:'#ef4444', stagger:true, breaks:true },
+  block: { name:'Block',        icon:'🛡️', key:'O',    speed:0.10, dmg:0,  col:'#06b6d4', stagger:false },
+};
+const LOOK = { you:{ name:'You', col:'#3b82f6' }, b1:{ name:'Sparring Bot 1', col:'#a855f7' }, b2:{ name:'Sparring Bot 2', col:'#f59e0b' } };
+
+/* Each entry is the outcome shown at the start of one Combat Cycle (ADR 0010):
+ * act: Actions that play out; mv: where Steps land; face; hit: who gets hit; hp: health after;
+ * co: the local player's Outcome Callouts [word, colour, damage]; st: Stagger after; dead; log: non-outcome events; over: Round winner. */
+const SCENARIOS = {
+  fight: {
+    label:'A fight', desc:'You against Sparring Bot 1 while Sparring Bot 2 closes in: Blocked, Countered, Counter, two callouts at once, Clash, Bounce, Whiff. Loops.',
+    start:{ you:{ x:2, y:3, face:'E' }, b1:{ x:4, y:3, face:'W' }, b2:{ x:5, y:5, face:'N' } },
+    cycles:[
+      { log:['Sparring Bot 2 entered the arena.'] },
+      { act:{ you:'step', b2:'step' }, mv:{ you:[3,3], b2:[5,4] } },
+      { act:{ you:'fast', b1:'block' }, co:[['BLOCKED','red']], st:{ you:0.15 } },
+      { act:{ you:'heavy', b1:'fast' }, hit:['you'], hp:{ you:85 }, co:[['COUNTERED','red',15]], st:{ you:0.25 } },
+      { act:{ you:'fast', b1:'heavy' }, hit:['b1'], hp:{ b1:85 }, co:[['COUNTER','green',15]], st:{ you:0, b1:0.25 } },
+      { act:{ you:'block', b1:'fast', b2:'step' }, mv:{ b2:[4,4] }, co:[['BLOCKED','green']], st:{ b1:0.15 } },
+      { act:{ you:'heavy', b1:'block', b2:'step' }, mv:{ b2:[3,4] }, face:{ b2:'N' }, hit:['b1'], hp:{ b1:50 }, co:[['HIT','green',35]], st:{ b1:0.2 } },
+      { act:{ you:'fast', b1:'fast', b2:'fast' }, hit:['you'], hp:{ you:70 }, co:[['CLASH','grey'],['HIT','red',15]], st:{ b1:0 } },
+      { act:{ you:'step', b1:'block' }, face:{ you:'S' }, co:[['BOUNCE','grey']] },
+      { act:{ you:'heavy', b2:'step' }, mv:{ b2:[2,4] }, co:[['WHIFF','grey']], st:{ you:0.25 } },
+    ],
+  },
+  low: {
+    label:'Low health', desc:'Your Block is broken (STAGGERED 35) and you drop to 15 HP with Stagger. Then a cycle with no callout for you, a Whiff and a Counter. Loops.',
+    start:{ you:{ x:2, y:3, face:'E', hp:50 }, b1:{ x:3, y:3, face:'W' }, b2:{ x:5, y:1, face:'S', hp:60 } },
+    cycles:[
+      {},
+      { act:{ you:'block', b1:'heavy' }, hit:['you'], hp:{ you:15 }, co:[['STAGGERED','red',35]], st:{ you:0.2 } },
+      { act:{ you:'step', b1:'fast' }, mv:{ you:[1,3] }, st:{ you:0, b1:0.15 } },
+      { act:{ you:'block', b1:'step' }, mv:{ b1:[2,3] }, co:[['WHIFF','grey']], st:{ you:0.2, b1:0 } },
+      { act:{ you:'fast', b1:'heavy' }, hit:['b1'], hp:{ b1:85 }, co:[['COUNTER','green',15]], st:{ you:0, b1:0.25 } },
+    ],
+  },
+  defeat: {
+    label:'You are defeated', desc:'Sparring Bot 1 Counters you at 15 HP. You watch the two bots finish the Round, then it restarts.',
+    start:{ you:{ x:3, y:3, face:'E', hp:15 }, b1:{ x:4, y:3, face:'W', hp:50 }, b2:{ x:5, y:5, face:'N', hp:35 } },
+    cycles:[
+      {},
+      { act:{ you:'heavy', b1:'fast' }, hit:['you'], hp:{ you:0 }, dead:['you'], co:[['COUNTERED','red',15]] },
+      { act:{ b2:'step' }, mv:{ b2:[4,4] }, face:{ b1:'S' } },
+      { act:{ b1:'fast', b2:'block' }, st:{ b1:0.15 } },
+      { act:{ b1:'heavy', b2:'block' }, hit:['b2'], hp:{ b2:0 }, dead:['b2'], over:'b1' },
+    ],
+  },
+  win: {
+    label:'You win the Round', desc:'One Counter finishes the last opponent.',
+    start:{ you:{ x:3, y:3, face:'E', hp:40 }, b1:{ x:4, y:3, face:'W', hp:15 }, b2:{ x:1, y:5, face:'N', hp:0 } },
+    cycles:[
+      {},
+      { act:{ you:'fast', b1:'heavy' }, hit:['b1'], hp:{ b1:0 }, dead:['b1'], co:[['COUNTER','green',15]], over:'you' },
+    ],
+  },
+};
+
+const G = {
+  variant:'A', scen:'fight', rtt:20, speed:1, paused:false,
+  t:0, clock:0, cycleNo:1, idx:0, F:{}, entry:{}, applied:true, callouts:[],
+  over:null, overLeft:0, plan:{ a:'hold', d:null }, next:null, held:new Set(),
+  devOpen:false, wasLocked:false, notes:[], matchlog:[], extra:0,
+};
+const me = () => G.F.you;
+const isLocked = () => !G.over && me().alive && G.t >= CYCLE - G.rtt - MARGIN;
+const planEnd = () => CYCLE - G.rtt - MARGIN;
+
+function resetScenario() {
+  const s = SCENARIOS[G.scen];
+  G.F = {};
+  for (const [id, f] of Object.entries(s.start)) {
+    const hp = f.hp ?? 100;
+    G.F[id] = { id, name:LOOK[id].name, col:LOOK[id].col, x:f.x, y:f.y, px:f.x, py:f.y, face:f.face, hp, alive:hp > 0, st:0 };
+  }
+  G.idx = 0; G.cycleNo = 1; G.over = null; G.entry = {}; G.applied = true; G.callouts = []; G.plan = { a:'hold', d:null }; G.next = null;
+}
+
+function startCycle() {
+  if (G.over) {
+    if (--G.overLeft > 0) { G.entry = {}; G.cycleNo++; render(); return; }
+    resetScenario(); logEvent('Round restarted.');
+  }
+  const cycles = SCENARIOS[G.scen].cycles;
+  if (G.idx >= cycles.length) { resetScenario(); logEvent('Round restarted (the script loops).'); }
+  const e = cycles[G.idx++] || {};
+  G.entry = e; G.applied = false;
+  for (const f of Object.values(G.F)) { f.px = f.x; f.py = f.y; }
+  for (const [id, to] of Object.entries(e.mv || {})) { G.F[id].x = to[0]; G.F[id].y = to[1]; }
+  for (const [id, d] of Object.entries(e.face || {})) G.F[id].face = d;
+  for (const [id, s] of Object.entries(e.st || {})) G.F[id].st = s;
+  G.callouts = e.co || [];
+  // Today's channels: overhead Action-name notifications, and ticker lines.
+  tickerLine(`--- Combat Cycle ${G.cycleNo} Planning Started ---`);
+  for (const [id, a] of Object.entries(e.act || {})) {
+    const f = G.F[id];
+    if (a === 'step' && e.mv?.[id]) { note(id, '🚶 Step', 'action', ACT.step.speed * 1000 - 170, 700); tickerLine(`${f.name === 'You' ? 'Warrior' : f.name} moved to (${f.x}, ${f.y}).`); }
+    if (a === 'block') { note(id, '🛡️ Guard', 'blocked', 100, 950); tickerLine(`${f.name === 'You' ? 'Warrior' : f.name} raised their shield in guard facing ${f.face}.`); }
+    if ((a === 'fast' || a === 'heavy') && (e.hit || []).some((h) => h !== id)) note(id, a === 'fast' ? '⚡ Fast Strike' : '💥 Heavy Strike', 'action', ACT[a].speed * 1000, 950);
+  }
+  for (const l of e.log || []) logEvent(l);
+  // Plan for the new cycle: a held key repeats; otherwise anything set in the Locked Moment; otherwise Hold.
+  if (G.held.size === 0) G.plan = G.next ? { ...G.next } : { a:'hold', d:null };
+  else if (G.next) G.plan = { ...G.next };
+  G.next = null;
+  if (e.over) { G.over = { winner:e.over }; G.overLeft = 3; }
+  G.cycleNo++;
+  renderCallouts(); render();
+}
+
+function applyImpacts() {
+  G.applied = true;
+  const e = G.entry;
+  for (const [id, hp] of Object.entries(e.hp || {})) G.F[id].hp = hp;
+  for (const id of e.dead || []) {
+    G.F[id].alive = false;
+    note(id, '💀 DEFEATED', 'hit', IMPACT_MS, 1800);
+    tickerLine(`💀 ${G.F[id].name === 'You' ? 'Warrior' : G.F[id].name} was defeated!`);
+    G.matchlog.push(`${G.F[id].name === 'You' ? 'You were' : G.F[id].name + ' was'} defeated.`);
+  }
+  if (e.over) {
+    const w = G.F[e.over];
+    tickerLine(`🏆 ${w.id === 'you' ? 'Warrior' : w.name} is the Victor!`);
+    G.matchlog.push(`${w.id === 'you' ? 'You win' : w.name + ' wins'} the Round.`);
+  }
+  if ((e.dead || []).includes('you')) { G.plan = { a:'hold', d:null }; G.next = null; renderCallouts(); }
+  render();
+}
+
+/* ---- Input: WASD direction, U/I/O Action, Space Hold (the real #56/#58 rules, simplified) ---- */
+const KEY_DIR = { w:'N', a:'W', s:'S', d:'E' };
+const KEY_ACT = { u:'fast', i:'heavy', o:'block' };
+function setPlan(fn) {
+  if (G.over || !me().alive) return;
+  const toNext = isLocked();
+  const p = toNext ? { ...(G.next || G.plan) } : { ...G.plan };
+  fn(p);
+  if (toNext) G.next = p; else G.plan = p;
+  render();
+}
+window.addEventListener('keydown', (ev) => {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const k = ev.key.toLowerCase();
+  if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') { ev.preventDefault(); stepVariant(ev.key === 'ArrowLeft' ? -1 : 1); return; }
+  if (ev.key === '`' || ev.code === 'Backquote') { if (G.variant === 'A') { G.devOpen = !G.devOpen; render(); } return; }
+  if (ev.repeat) return;
+  if (KEY_DIR[k]) { G.held.add(k); setPlan((p) => { p.d = KEY_DIR[k]; if (p.a === 'hold') p.a = 'step'; }); }
+  else if (KEY_ACT[k]) { G.held.add(k); setPlan((p) => { p.a = p.a === KEY_ACT[k] ? 'step' : KEY_ACT[k]; if (!p.d) p.d = me().face; }); }
+  else if (ev.key === ' ') { ev.preventDefault(); G.held.clear(); setPlan((p) => { p.a = 'hold'; p.d = null; }); }
+});
+window.addEventListener('keyup', (ev) => G.held.delete(ev.key.toLowerCase()));
+window.addEventListener('blur', () => G.held.clear());
+
+const planText = (p) => (!p || p.a === 'hold') ? 'Hold' : `${ACT[p.a].icon} ${ACT[p.a].name} ${ARROW[p.d] || ''}`;
+
+/* ---- Events that are not outcomes ---- */
+const tickerNode = document.createElement('div'); tickerNode.className = 't-ticker';
+const toastNode = document.createElement('div'); toastNode.className = 'a-toast';
+const coNode = document.createElement('div'); coNode.className = 'co-box';
+function tickerLine(msg) {
+  const el = document.createElement('div'); el.textContent = msg; tickerNode.prepend(el);
+  while (tickerNode.children.length > 5) tickerNode.lastChild.remove();
+}
+function logEvent(msg) {
+  tickerLine(msg);
+  G.matchlog.push(msg);
+  const el = document.createElement('div'); el.textContent = msg; toastNode.append(el);
+  setTimeout(() => el.remove(), 3000);
+}
+/** An overhead notification (today's layout), at `atMs` into the current Combat Cycle, on the absolute clock. */
+function note(id, text, type, atMs, durMs) { const at = G.clock - G.t + atMs; G.notes.push({ id, text, type, from:at, to:at + durMs }); }
+
+function devAction(kind) {
+  if (kind === 'restart') { resetScenario(); G.t = 0; logEvent('Round restarted.'); renderCallouts(); render(); return; }
+  const taken = new Set(Object.values(G.F).map((f) => `${f.x},${f.y}`));
+  let spot = null;
+  for (const [dx, dy] of [[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,-1],[2,0],[0,2],[-2,0],[0,-2]]) {
+    const x = me().x + dx, y = me().y + dy;
+    if (x >= 0 && x < 7 && y >= 0 && y < 7 && !taken.has(`${x},${y}`)) { spot = [x, y]; break; }
+  }
+  if (!spot) return;
+  const id = `x${++G.extra}`;
+  const name = kind === 'dummy' ? 'Training Dummy' : `Sparring Bot ${G.extra + 2}`;
+  G.F[id] = { id, name, col:kind === 'dummy' ? '#94a3b8' : '#14b8a6', x:spot[0], y:spot[1], px:spot[0], py:spot[1], face:'W', hp:100, alive:true, st:0 };
+  logEvent(`${name} entered the arena.`);
+  render();
+}
+document.addEventListener('click', (ev) => {
+  ev.target.closest('button')?.blur();
+  const b = ev.target.closest('[data-dev]');
+  if (b) devAction(b.dataset.dev);
+  if (ev.target.closest('[data-devtoggle]')) { G.devOpen = !G.devOpen; render(); }
+});
+
+/* =====================================================================================
+ * Shared HUD pieces
+ * ===================================================================================== */
+function slotsHtml(o = {}) {
+  const p = G.plan, st = me().st || 0;
+  return ['step', 'fast', 'heavy', 'block'].map((k) => {
+    const a = ACT[k];
+    const sel = me().alive && !G.over && p.a === k;
+    const ghost = o.ghost && G.next && G.next.a === k && isLocked();
+    const stag = o.stagger && st > 0 && a.stagger ? ` <span class="stg">+${st.toFixed(2)}</span>` : '';
+    const detail = `Speed ${a.speed.toFixed(2)}s${stag}` + (a.dmg ? ` • ${a.dmg} DMG` : '') + (a.breaks ? ' • Breaks Block' : '');
+    const key = o.todayKeys ? { step:'WASD • Default', fast:'U • [X]', heavy:'I • [Y]', block:'O • [B]' }[k] : a.key;
+    const arrow = o.arrow && sel && p.d ? `<span class="arr">${ARROW[p.d]}</span>` : '';
+    return `<div class="slot ${sel ? 'sel' : ''} ${ghost ? 'ghost' : ''}" style="--ac:${a.col}"><span class="key">${key}</span><span class="nm">${a.icon} ${a.name}</span><span class="sp">${detail}</span>${arrow}</div>`;
+  }).join('');
+}
+function renderCallouts() {
+  const list = G.callouts.map(([w, c, d]) => `<div class="co ${c}">${w}${d ? ' ' + d : ''}</div>`);
+  if (G.variant === 'A' && !me().alive) list.push('<div class="co red big">DEFEATED</div>');
+  coNode.innerHTML = list.join('');
+}
+const hpCls = (f) => !f.alive ? 'dead' : f.hp <= 35 ? 'low' : '';
+const lowHealth = () => me().alive && me().hp <= 35;
+function roundBanner() {
+  if (!G.over || !G.applied) return '';
+  const w = G.F[G.over.winner];
+  return `<div class="roundBanner"><b>ROUND OVER</b><span>${w.id === 'you' ? 'You win the Round' : w.name + ' wins the Round'} · next Round in a moment</span></div>`;
+}
+const others = () => Object.values(G.F).filter((f) => f.id !== 'you');
+
+/* =====================================================================================
+ * Layouts
+ * ===================================================================================== */
+const VARIANTS = {
+  A: {
+    name:'A · Cockpit',
+    notes:[
+      '<b>One band at the bottom</b> holds everything you read each cycle: Outcome Callouts, then one dock row of your HP | Actions with Speed | Plan display with its timer.',
+      '<b>One timer</b>, inside the Plan display. It drains across 4 beat ticks; the hatched end is your Locked Moment (it widens with RTT, shown beside it). During it the Plan greys out with 🔒 and keys show as "next: …".',
+      '<b>DEFEATED</b> appears in the callout spot, and the dock greys out to "Watching until the Round ends".',
+      '<b>Overhead:</b> name and a thin HP bar on everyone, ⏳ when Staggered. No Action-name notifications and no plan text over you.',
+      '<b>Ticker gone.</b> A fighter joining or leaving shows as a toast at the top.',
+      '<b>Dev controls</b> sit in a drawer behind <kbd>`</kbd>.',
+      '<b>Stagger</b> is added to the dock\'s Speeds in red. <b>Low health</b>: the bar turns red, with no words.',
+    ],
+    html() {
+      const m = me(), locked = isLocked(), dead = !m.alive;
+      const what = dead ? 'Watching until the Round ends' : G.over ? '—' : `${locked ? '🔒 ' : ''}${planText(G.plan)}`;
+      const sub = dead || G.over ? '' : locked ? (G.next ? `<span class="next">next: ${planText(G.next)}</span>` : 'Locked · keys set the next Plan') : 'Space: Hold';
+      const lockW = (G.rtt + MARGIN) / CYCLE * 100;
+      return `
+        <div data-slot="toast"></div>
+        <div class="devhint">\` dev</div>
+        ${G.devOpen ? `<div class="devdrawer click"><b>DEV</b><button class="gbtn" data-dev="dummy">+ Training Dummy</button><button class="gbtn" data-dev="bot">+ Sparring Bot</button><button class="gbtn" data-dev="restart">Restart Round</button><span>RTT ${G.rtt}ms</span></div>` : ''}
+        ${roundBanner()}
+        <div class="a-bottom">
+          <div data-slot="co"></div>
+          <div class="a-dock">
+            <div class="a-hp ${lowHealth() ? 'low' : ''}"><div class="top"><b>You</b><span>${m.hp}</span></div><div class="bar"><div class="${hpCls(m)}" style="width:${m.hp}%"></div></div></div>
+            <div class="a-slots ${dead ? 'dim' : ''}">${slotsHtml({ stagger:true })}</div>
+            <div class="a-plan ${locked || dead ? 'locked' : ''}">
+              <div class="what">${what}</div>
+              <div class="timer">${dead || G.over ? '' : `<div class="lock" style="width:${lockW}%"></div><div class="fill" data-t="drain"></div>`}<i style="left:25%"></i><i style="left:50%"></i><i style="left:75%"></i></div>
+              <div class="sub"><span>${sub}</span><span>${G.rtt}ms</span></div>
+            </div>
+          </div>
+        </div>`;
+    },
+    overhead(f) {
+      if (!f.alive) return `<div class="oh-a dead">${f.id === 'you' ? 'You' : f.name}</div>`;
+      return `<div class="oh-a">${f.id === 'you' ? 'You' : f.name}${f.st > 0 ? ' ⏳' : ''}<div class="bar"><div class="${hpCls(f)} ${f.id !== 'you' && f.hp > 35 ? 'enemy' : ''}" style="width:${f.hp}%"></div></div></div>`;
+    },
+  },
+
+  B: {
+    name:'B · Arena frame',
+    notes:[
+      '<b>Fighting-game corners.</b> Your HP is big at the top left; every other fighter\'s HP is at the top right (the roster, as bars).',
+      '<b>Plan display and the one timer at the top centre</b>, where today\'s cycle card is: 4 beat pips, the Plan, a drain bar with the hatched Locked Moment. The dock and the callouts stay at the bottom.',
+      '<b>DEFEATED</b> is a big banner across the dimmed Map.',
+      '<b>Overhead:</b> names only.',
+      '<b>Ticker</b> shrinks to a quiet match log at the bottom left: joins, leaves, defeats and the Round result. No outcomes, no cycle lines.',
+      '<b>Dev controls</b> behind a small ⚙ at the top.',
+      '<b>Stagger</b> is a chip under each HP bar. <b>Low health</b>: a red bar plus the red vignette.',
+    ],
+    html() {
+      const m = me(), locked = isLocked(), dead = !m.alive;
+      const what = dead ? 'Defeated' : G.over ? '—' : `${locked ? '🔒 ' : ''}${planText(G.plan)}`;
+      const sub = dead || G.over ? '' : locked ? (G.next ? `<span class="next">next: ${planText(G.next)}</span>` : 'Locked · keys set the next Plan') : '&nbsp;';
+      const lockW = (G.rtt + MARGIN) / CYCLE * 100;
+      const oth = others().map((f) => `<div class="o ${f.alive ? '' : 'dead'}"><div class="nm"><span>${f.name}</span><span>${f.alive ? f.hp : '✕'}</span></div><div class="bar"><div class="${f.alive ? (f.hp <= 35 ? 'low' : 'enemy') : 'dead'}" style="width:${f.hp}%"></div></div>${f.st > 0 && f.alive ? `<span class="chip">Stagger +${f.st.toFixed(2)}s</span>` : ''}</div>`).join('');
+      return `
+        <div class="vignette ${lowHealth() ? 'on' : ''}"></div>
+        <div class="b-you ${lowHealth() ? 'low' : ''}"><div class="nm">You<span>${m.hp}</span></div><div class="bar"><div class="${hpCls(m)}" style="width:${m.hp}%"></div></div>${m.st > 0 && m.alive ? `<span class="chip">Stagger +${m.st.toFixed(2)}s</span>` : ''}</div>
+        <div class="b-others">${oth}</div>
+        <div class="b-clock ${locked || dead ? 'locked' : ''}">
+          <div class="beats" data-t="beats"><i></i><i></i><i></i><i></i></div>
+          <div class="what">${what}</div>
+          <div class="timer">${dead || G.over ? '' : `<div class="lock" style="width:${lockW}%"></div><div class="fill" data-t="drain"></div>`}</div>
+          <div class="sub">${sub}</div>
+        </div>
+        <button class="b-gear" data-devtoggle title="Dev">⚙</button>
+        ${G.devOpen ? `<div class="b-menu"><button class="gbtn" data-dev="dummy">+ Training Dummy</button><button class="gbtn" data-dev="bot">+ Sparring Bot</button><button class="gbtn" data-dev="restart">Restart Round</button><span style="font-size:11px;color:#94a3b8;padding:2px 4px">RTT ${G.rtt}ms</span></div>` : ''}
+        <div class="b-log"><span class="h">Match</span>${G.matchlog.slice(-4).map((l) => `<span>${l}</span>`).join('')}</div>
+        ${dead && !G.over ? '<div class="b-defeated"><b>DEFEATED</b><span>Watching until the Round ends</span></div>' : ''}
+        ${roundBanner()}
+        <div class="b-bottom">
+          <div data-slot="co"></div>
+          <div class="b-dock ${dead ? 'dim' : ''}">${slotsHtml()}</div>
+        </div>`;
+    },
+    overhead(f) { return `<div class="oh-b ${f.alive ? '' : 'dead'}">${f.id === 'you' ? 'You' : f.name}</div>`; },
+  },
+
+  C: {
+    name:'C · Map first',
+    notes:[
+      '<b>Almost no screen chrome.</b> No HP card and no roster: every fighter\'s HP is a bar over them, yours bigger.',
+      '<b>The dock is the Plan display.</b> The chosen slot glows with its direction arrow, the dock\'s top edge is the one timer (hatched end = Locked Moment), and the next Plan shows as a dashed outline.',
+      '<b>DEFEATED</b> is shown over your Warrior on the Map; the dock fades.',
+      '<b>Action names overhead become icons</b> (⚡💥🛡️🚶) over the other fighters while their Action plays, since they get no words (#63). Over you: nothing, your callouts say it.',
+      '<b>Ticker gone</b>, nothing replaces it: a newcomer just appears on the Map with their name.',
+      '<b>Dev controls off the play screen</b> entirely (the panel on the right stands in for a lobby or ?dev page).',
+      '<b>Stagger</b>: ⏳ over the fighter and red + on the dock\'s Speeds. <b>Low health</b>: red vignette, since your HP is not in a fixed spot.',
+    ],
+    html() {
+      const m = me(), locked = isLocked(), dead = !m.alive;
+      const lockW = (G.rtt + MARGIN) / CYCLE * 100;
+      const sub = dead ? 'Defeated · watching' : G.over ? '' : locked ? `🔒 locked${G.next ? ` · <span class="next">next: ${planText(G.next)}</span>` : ''}` : '';
+      return `
+        <div class="vignette ${lowHealth() ? 'on' : ''}"></div>
+        ${roundBanner()}
+        <div class="c-bottom">
+          <div data-slot="co"></div>
+          <div class="c-dock ${locked ? 'locked' : ''} ${dead ? 'dim' : ''}">
+            <div class="edge">${dead || G.over ? '' : `<div class="lock" style="width:${lockW}%"></div><div class="fill" data-t="drain"></div>`}</div>
+            ${slotsHtml({ stagger:true, arrow:true, ghost:true })}
+            <div class="c-hold ${m.alive && !G.over && G.plan.a === 'hold' ? 'sel' : ''}"><span class="key">Space</span>✋ Hold</div>
+          </div>
+          <div class="c-sub">${sub}</div>
+        </div>`;
+    },
+    overhead(f) {
+      const self = f.id === 'you';
+      if (!f.alive) return `<div class="oh-c ${self ? 'self' : ''}"><span class="defeated">DEFEATED</span><span style="color:#64748b">${self ? 'You' : f.name}</span></div>`;
+      const a = G.entry.act?.[f.id];
+      const icon = !self && a && G.t < 900 ? `<span class="icon">${ACT[a].icon}</span>` : '';
+      return `<div class="oh-c ${self ? 'self' : ''}">${icon}<span>${self ? 'You' : f.name}${f.st > 0 ? ' ⏳' : ''}</span><div class="bar"><div class="${hpCls(f)} ${!self && f.hp > 35 ? 'enemy' : ''}" style="width:${f.hp}%"></div></div></div>`;
+    },
+  },
+
+  0: {
+    name:'0 · Today (main, roughly)',
+    notes:[
+      'For comparison: today\'s HUD on main, after #74 (Outcome Callouts above the dock; overhead outcome words, damage text and ticker outcome lines already gone).',
+      '<b>Two timers</b>: the full-width top bar and the centre card (cycle number, seconds, phase tag).',
+      '<b>Your HP</b>: top-left card with status text (READY / CAUTION / CRITICAL … RETREAT!) and a red banner over the dock when low.',
+      '<b>Others\' HP</b>: the Arena Fighters roster and the overhead "name • HP" labels.',
+      '<b>DEFEATED</b>: the status badge, the overhead label, and a 1.8s overhead notification.',
+      '<b>Overhead Action names</b> (🚶 Step, ⚡ Fast Strike, 🛡️ Guard) for 0.7–1.95s, plus your planned Action as text over you.',
+      '<b>Ticker</b>: cycle-start lines, joins, Step and Guard lines, defeats, the Victor.',
+      '<b>Dev controls</b> (Pace, Add Dummy, Add Bot, Restart) at the same weight as the game. Pace goes with Blitz.',
+    ],
+    html() {
+      const m = me(), locked = isLocked(), dead = !m.alive, hp = m.hp;
+      let badge = 'badge', status = `🟢 READY • ${hp} HP`, hits = 'Heavy: 35 / Fast: 15';
+      if (dead) { badge = 'badge critical'; status = '💀 DEFEATED'; hits = '0 HP'; }
+      else if (hp <= 35) { badge = 'badge critical'; status = '🚨 CRITICAL! 1 HEAVY HIT FROM DEFEAT'; hits = `${hp} HP — RETREAT!`; }
+      else if (hp <= 65) { badge = 'badge warning'; status = '🟠 CAUTION! WATCH HEAVY STRIKES'; hits = `${hp} HP • Heavy: 35 / Fast: 15`; }
+      const stag = m.st > 0 ? ` ⚠️ STAGGERED (+${m.st.toFixed(2)}s)` : '';
+      const phase = G.over ? 'ROUND OVER' : locked ? 'RESOLVING COMBAT...' : 'PLANNING PHASE';
+      const roster = Object.values(G.F).map((f) => `<div class="ri"><div class="h ${f.id === 'you' ? 'self' : ''}"><span>${f.id === 'you' ? '★ You' : f.name}${f.st > 0 ? ' ⚠️' : ''}${f.alive ? '' : ' (Dead)'}</span><span>${f.hp}/100</span></div><div class="bar"><div class="${!f.alive ? 'dead' : f.hp <= 35 ? 'low' : f.id === 'you' ? '' : 'enemy'}" style="width:${f.hp}%"></div></div></div>`).join('');
+      let bText = 'AIM WITH WASD / CLICK', bCls = '';
+      if (locked && G.next) { bText = `NEXT: ${planText(G.next)}`; bCls = 'queued'; }
+      else if (G.plan.a !== 'hold' && m.alive) { bText = `${planText(G.plan)} ✓`; bCls = 'active'; }
+      const d = G.plan.d;
+      return `
+        <div class="t-pacing"><div data-t="pacing" class="${locked || G.over ? 'res' : ''}"></div></div>
+        <div class="vignette ${lowHealth() ? 'on' : ''}"></div>
+        <div class="t-top">
+          <div class="t-left">
+            <div class="pill">⚔️ Joust Kidding <span class="ping">• ${G.rtt}ms</span></div>
+            <div class="t-card ${hp <= 35 ? 'danger' : ''}">
+              <div class="hd"><b>🛡️ Warrior (You)${stag}</b><span class="hp ${hp <= 35 ? 'low' : ''}"><b>${hp}</b>/100 HP</span></div>
+              <div class="bar"><div class="${hpCls(m)}" style="width:${hp}%"></div><span class="notch" style="left:25%"></span><span class="notch" style="left:50%"></span><span class="notch" style="left:75%"></span></div>
+              <div class="st"><span class="${badge}">${status}</span><span class="hits">${hits}</span></div>
+            </div>
+          </div>
+          <div class="t-cycle ${locked || G.over ? 'res' : ''}"><span class="lbl">Cycle ${G.cycleNo - 1}</span><span class="secs" data-t="secs"></span><span class="tag">${phase}</span></div>
+          <div class="t-right">
+            <div class="t-btns"><button class="gbtn gone" title="Goes away with Blitz">⚡ Pace: Normal (2.0s)</button><button class="gbtn" data-dev="dummy">+ Add Training Dummy (Passive)</button><button class="gbtn" data-dev="bot">+ Add Sparring Bot (Active)</button><button class="gbtn pri" data-dev="restart">Restart Round</button></div>
+            <div class="t-roster"><div class="rt"><span>Arena Fighters</span><span>HP</span></div>${roster}</div>
+          </div>
+        </div>
+        <div data-slot="ticker"></div>
+        <div class="t-bottom">
+          ${lowHealth() ? '<div class="retreat">🚨 CRITICAL HEALTH! One strike will defeat you — consider retreating or moving away!</div>' : ''}
+          <div data-slot="co"></div>
+          <div class="t-dock">
+            ${slotsHtml({ todayKeys:true })}
+            <div class="dpad"><i></i><span class="${d === 'N' ? 'on' : ''}">↑</span><i></i><span class="${d === 'W' ? 'on' : ''}">←</span><span class="${!d ? 'on' : ''}">•</span><span class="${d === 'E' ? 'on' : ''}">→</span><i></i><span class="${d === 'S' ? 'on' : ''}">↓</span><i></i></div>
+            <div class="t-cancel"><span class="key" style="font-size:10px;color:#cbd5e1">Space • [A]</span><br>✕ Cancel</div>
+            <div class="t-badge ${bCls}">${bText}</div>
+          </div>
+        </div>
+`;
+    },
+    overhead(f) {
+      const self = f.id === 'you';
+      const cls = !f.alive ? 'dead' : f.hp <= 35 ? 'crit' : self ? '' : 'other';
+      const label = `<div class="oh-t-label ${cls}">${self ? 'YOU' : f.name} • ${f.alive ? `${f.hp}/100 HP` : 'DEFEATED'}</div>`;
+      const n = G.notes.filter((x) => x.id === f.id && G.clock >= x.from && G.clock < x.to).pop();
+      const noteHtml = n ? `<div class="oh-t-note ${n.type}">${n.text}</div>` : '';
+      let tele = '';
+      if (self && f.alive && !G.over && !isLocked() && G.plan.a !== 'hold') {
+        const a = ACT[G.plan.a];
+        tele = `<div class="oh-t-tele" style="color:${a.col};border-color:${a.col}">${a.icon} ${a.name.toUpperCase()} ▸ ${G.plan.d}</div>`;
+      }
+      return `${noteHtml}${tele}${label}`;
+    },
+  },
+};
+const ORDER = ['A', 'B', 'C', '0'];
+
+/* Side-by-side table */
+const CMP = [
+  ['Your HP', 'top-left card + status text', 'in the dock, left', 'big bar top-left', 'over your Warrior'],
+  ['Others\' HP', 'roster + overhead label', 'overhead bar', 'bars top-right', 'overhead bar'],
+  ['Timer', 'two: top bar + centre card', 'one, in the Plan display', 'one, top centre + beat pips', 'one, the dock\'s top edge'],
+  ['Plan', 'badge at the dock\'s end, text over you', 'text beside the dock', 'text top centre', 'the lit dock slot + arrow'],
+  ['DEFEATED', 'badge + overhead label + 1.8s note', 'callout spot; dock greys', 'banner across the Map', 'over your Warrior'],
+  ['Overhead Action names', 'yes, 0.7–1.95s', 'gone', 'gone', 'icons over others only'],
+  ['Ticker', 'cycle lines, moves, defeats', 'gone; joins as a toast', 'quiet match log', 'gone'],
+  ['Dev controls', 'top right, full weight', 'drawer behind `', '⚙ menu', 'off the play screen'],
+  ['Stagger', 'decimal in your name', '+ on dock Speeds, ⏳ over others', 'chip under HP bars', '⏳ overhead + dock Speeds'],
+  ['Low health', 'vignette, RETREAT! banner, text', 'red bar only', 'red bar + vignette', 'vignette'],
+];
+function renderCmp() {
+  const cols = ['0', 'A', 'B', 'C'];
+  const cur = cols.indexOf(G.variant);
+  const head = `<thead><tr><th></th>${cols.map((c, i) => `<th class="${i === cur ? 'cur' : ''}">${c}</th>`).join('')}</tr></thead>`;
+  const body = CMP.map(([k, ...v]) => `<tr><th>${k}</th>${v.map((x, i) => `<td class="${i === cur ? 'cur' : ''}">${x}</td>`).join('')}</tr>`).join('');
+  document.getElementById('cmp').innerHTML = head + body;
+}
+
+/* =====================================================================================
+ * Render: HUD on state change, timer and Map every frame.
+ * ===================================================================================== */
+const hud = document.getElementById('hud');
+function render() {
+  hud.innerHTML = VARIANTS[G.variant].html();
+  for (const [slot, node] of [['co', coNode], ['ticker', tickerNode], ['toast', toastNode]]) {
+    const ph = hud.querySelector(`[data-slot="${slot}"]`);
+    if (ph) ph.replaceWith(node);
+  }
+  document.getElementById('devPing').textContent = `RTT ${G.rtt}ms`;
+  tickHud();
+}
+function tickHud() {
+  const rem = Math.max(0, planEnd() - G.t);
+  for (const el of hud.querySelectorAll('[data-t]')) {
+    switch (el.dataset.t) {
+      case 'pacing': el.style.width = `${G.over ? 0 : rem / planEnd() * 100}%`; break;
+      case 'secs': el.textContent = G.over ? '—' : `${(rem / 1000).toFixed(1)}s`; break;
+      case 'drain': el.style.width = `${(CYCLE - G.t) / CYCLE * 100}%`; break;
+      case 'beats': [...el.children].forEach((b, i) => b.classList.toggle('on', !G.over && Math.floor(G.t / 500) === i)); break;
+    }
+  }
+}
+
+const cv = document.getElementById('board'), ctx = cv.getContext('2d');
+function proj(x, y) { const d = (y + 0.5) / 7, s = 0.72 + 0.28 * d; return { x:640 + (x - 3) * 96 * s, y:70 + 450 * d, s }; }
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+function tilePath(x, y) {
+  const a = proj(x - 0.5, y - 0.5), b = proj(x + 0.5, y - 0.5), c = proj(x + 0.5, y + 0.5), d = proj(x - 0.5, y + 0.5);
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.closePath();
+}
+function fighterPos(f) {
+  const e = G.entry;
+  if (e.mv?.[f.id]) {
+    const k = clamp01((G.t - (ACT.step.speed * 1000 - 170)) / 170), ease = k * k * (3 - 2 * k);
+    return { x:f.px + (f.x - f.px) * ease, y:f.py + (f.y - f.py) * ease };
+  }
+  if (e.act?.[f.id] === 'step' && !e.mv?.[f.id]) { // Bounce
+    const k = G.t - 250, [dx, dy] = DIRS[f.face];
+    const off = k > 0 && k < 200 ? Math.sin(k / 200 * Math.PI) * 0.22 : 0;
+    return { x:f.x + dx * off, y:f.y + dy * off };
+  }
+  const a = e.act?.[f.id];
+  if (a === 'fast' || a === 'heavy') {
+    const imp = ACT[a].speed * 1000, k = G.t - (imp - 120);
+    const off = k > 0 && k < 260 ? Math.sin(k / 260 * Math.PI) * 0.28 : 0;
+    const [dx, dy] = DIRS[f.face];
+    return { x:f.x + dx * off, y:f.y + dy * off };
+  }
+  return { x:f.x, y:f.y };
+}
+function drawBoard() {
+  ctx.fillStyle = '#11141a'; ctx.fillRect(0, 0, 1280, 720);
+  for (let y = 0; y < 7; y++) for (let x = 0; x < 7; x++) {
+    tilePath(x, y); ctx.fillStyle = (x + y) % 2 ? '#1f2633' : '#242d3c'; ctx.fill(); ctx.strokeStyle = '#2f3a4c'; ctx.lineWidth = 1; ctx.stroke();
+  }
+  const m = me();
+  const showTile = (p, solid) => {
+    if (!p || p.a === 'hold' || !p.d) return;
+    const [dx, dy] = DIRS[p.d], tx = m.x + dx, ty = m.y + dy;
+    if (tx < 0 || ty < 0 || tx > 6 || ty > 6) return;
+    tilePath(tx, ty);
+    const col = ACT[p.a].col;
+    if (solid) { ctx.fillStyle = col + '55'; ctx.fill(); }
+    ctx.setLineDash(solid ? [] : [6, 5]); ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.stroke(); ctx.setLineDash([]);
+  };
+  if (m.alive && !G.over) { showTile(G.plan, true); if (isLocked()) showTile(G.next, false); }
+
+  const list = Object.values(G.F).map((f) => ({ f, p:fighterPos(f) })).sort((a, b) => a.p.y - b.p.y);
+  const anchors = {};
+  for (const { f, p } of list) {
+    const s = proj(p.x, p.y);
+    const r = 16 * s.s;
+    anchors[f.id] = { x:s.x, y:s.y - 50 * s.s };
+    ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.beginPath(); ctx.ellipse(s.x, s.y, r * 1.2, r * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+    if (!f.alive) {
+      ctx.fillStyle = '#334155'; ctx.beginPath(); ctx.ellipse(s.x, s.y - 4, r * 1.3, r * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#64748b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(s.x - 8, s.y - 12); ctx.lineTo(s.x + 8, s.y + 4); ctx.moveTo(s.x + 8, s.y - 12); ctx.lineTo(s.x - 8, s.y + 4); ctx.stroke();
+      continue;
+    }
+    if (G.variant === '0' && f.st > 0) { // today's Stagger ring on the Map
+      ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(s.x, s.y, r * 1.6, r * 0.7, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    const flash = (G.entry.hit || []).includes(f.id) && G.t > IMPACT_MS && G.t < IMPACT_MS + 220;
+    ctx.fillStyle = flash ? '#ffffff' : f.col;
+    ctx.beginPath(); ctx.roundRect(s.x - r * 0.8, s.y - r * 2.6, r * 1.6, r * 2.4, r * 0.6); ctx.fill();
+    ctx.beginPath(); ctx.arc(s.x, s.y - r * 3.0, r * 0.55, 0, Math.PI * 2); ctx.fillStyle = flash ? '#fff' : '#e2e8f0'; ctx.fill();
+    // Facing: a short sword.
+    const [dx, dy] = DIRS[f.face];
+    ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(s.x + dx * r * 0.7, s.y - r * 1.4 + dy * r * 0.3); ctx.lineTo(s.x + dx * r * 1.7, s.y - r * 1.6 + dy * r * 0.8); ctx.stroke();
+    // Block arc while the Block is up.
+    if (G.entry.act?.[f.id] === 'block' && G.t > 100 && G.t < 800) {
+      ctx.strokeStyle = '#06b6d4'; ctx.lineWidth = 4; ctx.beginPath();
+      const ang = Math.atan2(dy * 0.5, dx);
+      ctx.arc(s.x, s.y - r * 1.3, r * 1.5, ang - 0.9, ang + 0.9); ctx.stroke();
+    }
+    // Strike slash at impact.
+    const a = G.entry.act?.[f.id];
+    if ((a === 'fast' || a === 'heavy') && Math.abs(G.t - ACT[a].speed * 1000) < 120) {
+      const tgt = proj(f.x + dx, f.y + dy);
+      ctx.strokeStyle = ACT[a].col; ctx.lineWidth = a === 'heavy' ? 7 : 4; ctx.beginPath(); ctx.moveTo(s.x, s.y - r * 1.5); ctx.lineTo(tgt.x, tgt.y - r * 1.2); ctx.stroke();
+    }
+  }
+  return anchors;
+}
+const ohEl = document.getElementById('overhead');
+function drawOverhead(anchors) {
+  const V = VARIANTS[G.variant];
+  ohEl.innerHTML = Object.values(G.F).map((f) => {
+    const a = anchors[f.id];
+    return `<div style="left:${a.x}px;top:${a.y}px">${V.overhead(f)}</div>`;
+  }).join('');
+}
+
+/* Loop */
+let last = performance.now();
+function stepSim(ms) {
+  G.t += ms; G.clock += ms;
+  if (G.t >= CYCLE) { G.t -= CYCLE; G.notes = G.notes.filter((n) => n.to > G.clock); startCycle(); }
+  if (!G.applied && G.t >= IMPACT_MS) applyImpacts();
+  const locked = isLocked();
+  if (locked !== G.wasLocked) { G.wasLocked = locked; render(); }
+}
+function loop(now) {
+  const dt = Math.min(100, now - last); last = now;
+  if (!G.paused) stepSim(dt * G.speed);
+  const anchors = drawBoard();
+  drawOverhead(anchors);
+  tickHud();
+  requestAnimationFrame(loop);
+}
+
+/* =====================================================================================
+ * Page: variant switcher, controls, scaling.
+ * ===================================================================================== */
+function setVariant(v, push = true) {
+  G.variant = VARIANTS[v] ? v : 'A';
+  G.devOpen = false;
+  const V = VARIANTS[G.variant];
+  document.getElementById('vLbl').textContent = V.name;
+  document.getElementById('vName').textContent = V.name + (G.variant === 'A' ? ' (recommended)' : '');
+  document.getElementById('vNotes').innerHTML = V.notes.map((n) => `<li>${n}</li>`).join('');
+  document.getElementById('devSide').style.display = G.variant === 'C' ? '' : 'none';
+  if (push) { const u = new URL(location.href); u.searchParams.set('variant', G.variant); history.replaceState(null, '', u); }
+  renderCallouts(); renderCmp(); render();
+}
+function stepVariant(d) { const i = ORDER.indexOf(G.variant); setVariant(ORDER[(i + d + ORDER.length) % ORDER.length]); }
+document.getElementById('prevV').onclick = () => stepVariant(-1);
+document.getElementById('nextV').onclick = () => stepVariant(1);
+
+function buttons(id, items, get, set) {
+  const host = document.getElementById(id);
+  const draw = () => { host.innerHTML = items.map(([v, l]) => `<button class="${get() === v ? 'on' : ''}" data-v="${v}">${l}</button>`).join(''); };
+  host.onclick = (ev) => { const b = ev.target.closest('button'); if (!b) return; set(items.find(([v]) => String(v) === b.dataset.v)[0]); draw(); b.blur(); };
+  draw();
+}
+buttons('scenBtns', Object.entries(SCENARIOS).map(([k, s]) => [k, s.label]), () => G.scen, (v) => {
+  G.scen = v; resetScenario(); G.t = CYCLE - 1; G.matchlog = []; tickerNode.innerHTML = '';
+  document.getElementById('scenDesc').textContent = SCENARIOS[v].desc;
+});
+buttons('rttBtns', [[20, '20ms (local)'], [200, '200ms (DK–IN)'], [350, '350ms']], () => G.rtt, (v) => { G.rtt = v; render(); });
+buttons('speedBtns', [[1, '1×'], [0.5, '0.5×'], [0.25, '0.25×']], () => G.speed, (v) => { G.speed = v; });
+document.getElementById('pauseBtn').onclick = (ev) => { G.paused = !G.paused; ev.target.textContent = G.paused ? 'Play' : 'Pause'; ev.target.blur(); };
+document.getElementById('scenDesc').textContent = SCENARIOS[G.scen].desc;
+
+function fit() {
+  const wrap = document.getElementById('stageWrap');
+  const s = Math.min(wrap.clientWidth / 1280, (wrap.clientHeight - 56) / 720);
+  const f = document.getElementById('frame');
+  f.style.transform = `translate(${(wrap.clientWidth - 1280 * s) / 2}px, ${Math.max(0, (wrap.clientHeight - 56 - 720 * s) / 2)}px) scale(${s})`;
+}
+window.addEventListener('resize', fit);
+
+const params = new URLSearchParams(location.search);
+if (SCENARIOS[params.get('scen')]) G.scen = params.get('scen');
+if (params.get('rtt')) G.rtt = Number(params.get('rtt'));
+resetScenario();
+G.t = CYCLE - 1;
+setVariant(params.get('variant') || 'A', false);
+document.getElementById('scenDesc').textContent = SCENARIOS[G.scen].desc;
+document.getElementById('scenBtns').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === G.scen));
+document.getElementById('rttBtns').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === String(G.rtt)));
+// ?at=<ms> fast-forwards the script (for sharing a moment); ?pause=1 freezes it there.
+for (let left = Number(params.get('at') || 0); left > 0; left -= 10) stepSim(Math.min(10, left));
+if (params.get('pause')) { G.paused = true; document.getElementById('pauseBtn').textContent = 'Play'; }
+fit();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
