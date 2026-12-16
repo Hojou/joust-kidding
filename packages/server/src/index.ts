@@ -1,6 +1,7 @@
 import { ClientMessage } from '@game/shared';
 import http from 'http';
 import { WebSocket, WebSocketServer } from 'ws';
+import { startHeartbeat } from './heartbeat.js';
 import { GameRoom } from './room.js';
 
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3001;
@@ -29,22 +30,18 @@ const defaultRoom = new GameRoom('arena-main');
 
 wss.on('connection', (ws: WebSocket) => {
   let myPlayerId: string | null = null;
-  let pendingPingSentAt: number | null = null;
 
-  const sendProtocolPing = () => {
-    if (ws.readyState === WebSocket.OPEN) {
-      pendingPingSentAt = Date.now();
-      ws.ping();
-    }
-  };
-
-  const pingInterval = setInterval(sendProtocolPing, 3000);
-
-  ws.on('pong', () => {
-    if (myPlayerId && pendingPingSentAt !== null) {
-      defaultRoom.recordPlayerRtt(myPlayerId, Date.now() - pendingPingSentAt);
-      pendingPingSentAt = null;
-    }
+  // Even a laggy client (Denmark-India, ~350ms RTT) answers a ping well within the 3s interval,
+  // so two pings in a row left unanswered for a whole interval mean the connection is dead
+  // (issue #77): the server terminates it 6-9s after it went silent, and `close` removes the Warrior.
+  const heartbeat = startHeartbeat(ws, {
+    intervalMs: 3000,
+    maxMissedPongs: 2,
+    onRtt: (rttMs) => {
+      if (myPlayerId) {
+        defaultRoom.recordPlayerRtt(myPlayerId, rttMs);
+      }
+    },
   });
 
   ws.on('error', (err) => {
@@ -65,7 +62,7 @@ wss.on('connection', (ws: WebSocket) => {
         case 'join':
           myPlayerId = defaultRoom.addPlayer(ws, msg.playerName);
           ws.send(JSON.stringify({ type: 'welcome', playerId: myPlayerId }));
-          sendProtocolPing();
+          heartbeat.pingNow();
           break;
         case 'lock_in':
           if (myPlayerId) {
@@ -105,7 +102,7 @@ wss.on('connection', (ws: WebSocket) => {
   });
 
   ws.on('close', () => {
-    clearInterval(pingInterval);
+    heartbeat.stop();
     if (myPlayerId) {
       defaultRoom.removePlayer(myPlayerId);
     }
