@@ -1,4 +1,4 @@
-import type { ResolutionEvent, RoundResolutionResult } from '@game/shared';
+import type { CombatCycleResult, ResolutionEvent } from '@game/shared';
 
 /** The word an Outcome Callout shows (glossary). */
 export type OutcomeCalloutWord =
@@ -43,17 +43,16 @@ function callout(
  * Countered at a later Speed than the hit landed.
  */
 export function outcomeCallouts(
-  result: RoundResolutionResult,
+  result: CombatCycleResult,
   localPlayerId: string | null
 ): OutcomeCallout[] {
   if (!localPlayerId) return [];
   const me = localPlayerId;
 
   // Who was Countered, and at the Speed their Action would have triggered.
-  // `block_disrupted` / `strike_disrupted` are renamed to Counter by #34.
   const counteredAt = new Map<string, number>();
   for (const e of result.events) {
-    if (e.type === 'strike_disrupted' || e.type === 'block_disrupted') {
+    if (e.type === 'strike_countered' || e.type === 'block_countered') {
       counteredAt.set(e.actorId, e.speedTimestamp ?? 0);
     }
   }
@@ -85,7 +84,7 @@ export function outcomeCallouts(
       case 'strike_clash':
         callouts.push(callout('CLASH', 'grey'));
         break;
-      case 'strike_miss':
+      case 'strike_whiff':
       case 'block_whiff':
         if (mine) callouts.push(callout('WHIFF', 'grey'));
         break;
@@ -93,8 +92,8 @@ export function outcomeCallouts(
         if (mine) callouts.push(callout('BOUNCE', 'grey'));
         break;
       // Countered Actions are named by the hit that Countered them; the rest carry no outcome.
-      case 'strike_disrupted':
-      case 'block_disrupted':
+      case 'strike_countered':
+      case 'block_countered':
       case 'block_guard':
       case 'step_move':
       case 'combatant_defeat':

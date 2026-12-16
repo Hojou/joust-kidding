@@ -272,7 +272,7 @@
         100% { transform: translateY(-4px); }
       }
 
-      .turn-timer-card {
+      .cycle-timer-card {
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -283,13 +283,13 @@
         padding: 10px 24px;
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
       }
-      .turn-timer-card.resolution {
+      .cycle-timer-card.resolution {
         border-color: #ec4899;
       }
-      .turn-timer-card.resolution .timer-display {
+      .cycle-timer-card.resolution .timer-display {
         color: #f472b6;
       }
-      .turn-label {
+      .cycle-label {
         font-size: 11px;
         text-transform: uppercase;
         color: #94a3b8;
@@ -646,9 +646,9 @@
           </div>
         </div>
 
-        <!-- Center: Turn & Phase Card -->
-        <div class="turn-timer-card" id="turn-timer-card">
-          <span class="turn-label" id="turn-display">Turn 1</span>
+        <!-- Center: Combat Cycle & Phase Card -->
+        <div class="cycle-timer-card" id="cycle-timer-card">
+          <span class="cycle-label" id="cycle-display">Cycle 1</span>
           <span class="timer-display" id="time-display">3</span>
           <span class="phase-tag" id="phase-display">PLANNING PHASE</span>
         </div>
@@ -659,7 +659,7 @@
             <button class="btn" id="btn-pace" title="Switch round pace between Normal (2.5s max) and Blitz (1.2s max)">⚡ Pace: Normal (2.5s)</button>
             <button class="btn" id="btn-add-dummy" title="Spawn an immobile dummy right next to you to test attacks and telegraphs">+ Add Training Dummy (Passive)</button>
             <button class="btn" id="btn-add-bot" title="Spawn an aggressive AI bot that fights back">+ Add Sparring Bot (Active)</button>
-            <button class="btn btn-primary" id="btn-restart">Restart Match</button>
+            <button class="btn btn-primary" id="btn-restart">Restart Round</button>
           </div>
           <div class="combatants-roster interactive" id="combatants-roster">
             <div class="roster-title">

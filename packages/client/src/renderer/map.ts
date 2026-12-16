@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export class BoardRenderer {
+export class MapRenderer {
   public group: THREE.Group;
   public tileMeshes: THREE.Mesh[][] = [];
   private width: number;
@@ -42,7 +42,7 @@ export class BoardRenderer {
       }
     }
 
-    // Floating base / pedestal under board
+    // Floating base / pedestal under the Map
     const baseGeo = new THREE.BoxGeometry(width + 0.4, 0.6, height + 0.4);
     const baseMat = new THREE.MeshStandardMaterial({
       color: 0x0f172a,
@@ -57,7 +57,7 @@ export class BoardRenderer {
     this.highlights = new Map();
     this.createHighlightMesh('default', 0x60a5fa);
 
-    // Dynamic Board Move Telegraph System
+    // Dynamic Map Move Telegraph System
     this.initTelegraphMeshes();
 
     scene.add(this.group);

@@ -1,12 +1,12 @@
-import { resolveTurn } from '@game/shared';
-import type { Combatant, ResolutionEvent, RoundResolutionResult } from '@game/shared';
+import { resolveCombatCycle } from '@game/shared';
+import type { CombatCycleResult, Combatant, ResolutionEvent } from '@game/shared';
 import { describe, expect, it } from 'vitest';
 import { MAX_OUTCOME_CALLOUTS, outcomeCallouts } from '../src/outcomeCallouts.js';
 
 const ME = 'me';
 
-function result(events: ResolutionEvent[]): RoundResolutionResult {
-  return { turnNumber: 1, events, updatedCombatants: {} };
+function result(events: ResolutionEvent[]): CombatCycleResult {
+  return { cycleNumber: 1, events, updatedCombatants: {} };
 }
 
 function hit(actorId: string, targetId: string, speed: number, damage: number): ResolutionEvent {
@@ -16,7 +16,7 @@ function hit(actorId: string, targetId: string, speed: number, damage: number): 
 function countered(actorId: string, speed: number, reflex = false): ResolutionEvent {
   return {
     speedTimestamp: speed,
-    type: reflex ? 'block_disrupted' : 'strike_disrupted',
+    type: reflex ? 'block_countered' : 'strike_countered',
     actorId,
     message: '',
   };
@@ -58,7 +58,7 @@ describe('outcomeCallouts: your own Action', () => {
   });
 
   it('your strike Whiffs: WHIFF grey', () => {
-    const events: ResolutionEvent[] = [{ speedTimestamp: 0.2, type: 'strike_miss', actorId: ME, message: '' }];
+    const events: ResolutionEvent[] = [{ speedTimestamp: 0.2, type: 'strike_whiff', actorId: ME, message: '' }];
     expect(outcomeCallouts(result(events), ME)).toEqual([{ word: 'WHIFF', colour: 'grey' }]);
   });
 
@@ -198,14 +198,14 @@ describe('outcomeCallouts on a resolved Combat Cycle', () => {
       facing,
       health: 100,
       maxHealth: 100,
-      pushPower: 2,
+      weight: 2,
       isAlive: true,
       stagger: 0,
     };
   }
 
   it('reads a Fast Strike beating a Heavy Strike as COUNTER for one side and COUNTERED for the other', () => {
-    const resolved = resolveTurn(
+    const resolved = resolveCombatCycle(
       1,
       { [ME]: warrior(ME, 3, 'E'), foe: warrior('foe', 4, 'W') },
       {

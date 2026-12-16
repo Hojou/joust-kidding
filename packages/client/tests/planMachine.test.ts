@@ -15,7 +15,7 @@ function warrior(overrides: Partial<Combatant> = {}): Combatant {
     facing: 'N',
     health: 100,
     maxHealth: 100,
-    pushPower: 2,
+    weight: 2,
     isAlive: true,
     stagger: 0,
     ...overrides,
@@ -154,7 +154,7 @@ describe('PlanMachine during the Planning Phase', () => {
 });
 
 describe('PlanMachine after the countdown ends', () => {
-  it('sends nothing during the Locked Moment and keeps the Plan on its way on the board', () => {
+  it('sends nothing during the Locked Moment and keeps the Plan on its way on the Map', () => {
     const { plan, run } = setup();
     run(key(dir('E')), up(dir('E')), { kind: 'countdown_ended' });
 

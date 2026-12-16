@@ -3,18 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { ACTIONS } from '../src/config/actions.js';
 import { ActionCatalogue, CATALOGUE } from '../src/config/catalogue.js';
 import { manhattanDistance } from '../src/engine/grid.js';
-import { resolveTurn } from '../src/engine/resolution.js';
+import { resolveCombatCycle } from '../src/engine/resolution.js';
 import { normalizeAction } from '../src/engine/actionChoice.js';
 import {
   ActionChoice,
   ActionDefinition,
+  CombatCycleResult,
   Combatant,
   Direction,
-  RoundResolutionResult,
 } from '../src/types.js';
 import { TEST_CATALOGUE } from './testCatalogue.js';
 
-// Invariants of `resolveTurn` over random setups. Add one `it` per rule next to these
+// Invariants of `resolveCombatCycle` over random setups. Add one `it` per rule next to these
 // (e.g. #28, #29, #36), all drawing from the shared `cycleArb` generator.
 // On failure fast-check prints the seed and the shrunk counterexample.
 
@@ -34,7 +34,7 @@ const DIRECTIONS: Direction[] = ['N', 'S', 'E', 'W'];
 
 const combatantTraitsArb = (catalogue: ActionCatalogue) => fc.record({
   facing: fc.constantFrom(...DIRECTIONS),
-  pushPower: fc.integer({ min: 1, max: 5 }),
+  weight: fc.integer({ min: 1, max: 5 }),
   health: fc.integer({ min: 1, max: 100 }),
   stagger: fc.constantFrom(...STAGGER_AMOUNTS),
   actionId: fc.constantFrom(...Object.keys(catalogue.actions)),
@@ -72,7 +72,7 @@ const cycleArbOf = (catalogue: ActionCatalogue): fc.Arbitrary<Cycle> => fc
               facing: t.facing,
               health: t.health,
               maxHealth: 100,
-              pushPower: t.pushPower,
+              weight: t.weight,
               isAlive: true,
               stagger: t.stagger,
             };
@@ -85,8 +85,8 @@ const cycleArbOf = (catalogue: ActionCatalogue): fc.Arbitrary<Cycle> => fc
 
 const cycleArb = cycleArbOf(CATALOGUE);
 
-function run(cycle: Cycle): RoundResolutionResult {
-  return resolveTurn(
+function run(cycle: Cycle): CombatCycleResult {
+  return resolveCombatCycle(
     1,
     cycle.combatants,
     cycle.actions,
@@ -108,7 +108,7 @@ function actionOf(cycle: Cycle, id: string): ActionDefinition {
   return action;
 }
 
-describe('resolveTurn properties', () => {
+describe('resolveCombatCycle properties', () => {
   it('never leaves two living combatants on one tile', () => {
     fc.assert(
       fc.property(cycleArb, (cycle) => {
@@ -226,7 +226,7 @@ describe('resolveTurn properties', () => {
           expect(raisedAt).toBeDefined();
           expect(raisedAt).toBeLessThanOrEqual(e.speedTimestamp ?? 0);
         }
-        for (const e of events.filter((ev) => ev.type === 'block_disrupted')) {
+        for (const e of events.filter((ev) => ev.type === 'block_countered')) {
           expect(guardRaisedAt(e.actorId)).toBeUndefined();
         }
       }),

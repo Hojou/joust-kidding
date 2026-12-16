@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { BLOCK_ACTION, FAST_STRIKE_ACTION } from '../src/config/actions.js';
-import { resolveTurn } from '../src/engine/resolution.js';
+import { resolveCombatCycle } from '../src/engine/resolution.js';
 import {
+  CombatCycleResult,
   Combatant,
   Direction,
   Position,
   QueuedAction,
-  RoundResolutionResult,
 } from '../src/types.js';
 import { PARRY, TEST_CATALOGUE } from './testCatalogue.js';
 
 // Strikes, Reflexes and Steps on one Speed timeline (#31, ADR 0007):
 // - a Reflex intercepts a strike only if its Speed is at or below the strike's;
-// - a pending strike or Reflex is Disrupted if a faster strike hits its actor first;
+// - a pending strike or Reflex is Countered if a faster strike hits its actor first;
 // - strikes at the same Speed land together, so a strike is never cancelled by one
 //   that isn't faster.
 // Today's Actions can't reach the Reflex cases, so these tests use test-only Actions.
@@ -26,7 +26,7 @@ function warrior(id: string, position: Position, facing: Direction, health = 100
     facing,
     health,
     maxHealth: 100,
-    pushPower: 2,
+    weight: 2,
     isAlive: true,
     stagger: 0,
   };
@@ -40,8 +40,8 @@ function hold(combatantId: string): QueuedAction {
   return { combatantId, actionId: 'hold' };
 }
 
-function resolve(combatants: Combatant[], actions: QueuedAction[]): RoundResolutionResult {
-  return resolveTurn(
+function resolve(combatants: Combatant[], actions: QueuedAction[]): CombatCycleResult {
+  return resolveCombatCycle(
     1,
     Object.fromEntries(combatants.map((c) => [c.id, c])),
     Object.fromEntries(actions.map((a) => [a.combatantId, a])),
@@ -55,7 +55,7 @@ function resolve(combatants: Combatant[], actions: QueuedAction[]): RoundResolut
 const a = () => warrior('a', { x: 3, y: 3 }, 'E');
 const b = (health = 100) => warrior('b', { x: 4, y: 3 }, 'W', health);
 
-const typesOf = (result: RoundResolutionResult, actorId: string) =>
+const typesOf = (result: CombatCycleResult, actorId: string) =>
   result.events.filter((e) => e.actorId === actorId).map((e) => e.type);
 
 describe('one Speed timeline for strikes, Reflexes and Steps (#31)', () => {
@@ -67,25 +67,25 @@ describe('one Speed timeline for strikes, Reflexes and Steps (#31)', () => {
     expect(result.updatedCombatants.b?.stagger).toBe(PARRY.staggerByOutcome.intercepted ?? 0);
   });
 
-  it('lets a strike through a Reflex that comes up after it, and Disrupts that Reflex', () => {
+  it('lets a strike through a Reflex that comes up after it, and Counters that Reflex', () => {
     const result = resolve(
       [a(), b()],
       [act('a', 'strike_fast', 'E'), act('b', 'slow_guard', 'W')]
     );
 
     expect(typesOf(result, 'a')).toContain('strike_hit');
-    expect(typesOf(result, 'b')).toEqual(['block_disrupted']);
+    expect(typesOf(result, 'b')).toEqual(['block_countered']);
     expect(result.updatedCombatants.b?.health).toBe(100 - FAST_STRIKE_ACTION.damage);
   });
 
-  it('Staggers a Disrupted Block by its disrupted outcome, and never raises its guard', () => {
+  it('Staggers a Countered Block by its countered outcome, and never raises its guard', () => {
     const result = resolve([a(), b()], [act('a', 'jab', 'E'), act('b', 'block', 'W')]);
 
-    const disrupted = result.events.find((e) => e.type === 'block_disrupted');
-    expect(disrupted).toMatchObject({ actorId: 'b', speedTimestamp: 0.1 });
+    const countered = result.events.find((e) => e.type === 'block_countered');
+    expect(countered).toMatchObject({ actorId: 'b', speedTimestamp: 0.1 });
     expect(typesOf(result, 'b')).not.toContain('block_guard');
     expect(typesOf(result, 'b')).not.toContain('block_whiff');
-    expect(result.updatedCombatants.b?.stagger).toBe(BLOCK_ACTION.staggerByOutcome.disrupted);
+    expect(result.updatedCombatants.b?.stagger).toBe(BLOCK_ACTION.staggerByOutcome.countered);
   });
 
   it('lands a strike whose actor is defeated by another strike at the same Speed', () => {
@@ -113,7 +113,7 @@ describe('one Speed timeline for strikes, Reflexes and Steps (#31)', () => {
     expect(result.updatedCombatants.c?.stagger).toBe(FAST_STRIKE_ACTION.staggerByOutcome.hit);
   });
 
-  it('still Disrupts a slower strike whose actor a faster strike defeats', () => {
+  it('still Counters a slower strike whose actor a faster strike defeats', () => {
     const result = resolve(
       [a(), b(FAST_STRIKE_ACTION.damage)],
       [act('a', 'strike_fast', 'E'), act('b', 'strike_heavy', 'W')]

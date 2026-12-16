@@ -22,7 +22,7 @@ function warrior(overrides: Partial<Combatant> = {}): Combatant {
     facing: 'E',
     health: 100,
     maxHealth: 100,
-    pushPower: 2,
+    weight: 2,
     isAlive: true,
     stagger: 0,
     ...overrides,

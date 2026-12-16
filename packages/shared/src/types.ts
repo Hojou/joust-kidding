@@ -8,14 +8,14 @@ export type Direction = 'N' | 'S' | 'E' | 'W';
 
 /**
  * How an Action turned out for its own actor (ADR 0007). Strikes: hit, blocked, whiff,
- * disrupted, clash. Block: intercepted, broken (by a Guard Break), whiff, disrupted.
+ * countered, clash. Block: intercepted, broken (by a Guard Break), whiff, countered.
  * Step: moved, bounced.
  */
 export type ActionOutcome =
   | 'hit'
   | 'blocked'
   | 'whiff'
-  | 'disrupted'
+  | 'countered'
   | 'clash'
   | 'intercepted'
   | 'broken'
@@ -45,9 +45,9 @@ export interface TimingConfig {
  * matching Action ids, so a new strike or Reflex (e.g. Parry) is data only.
  *
  * - `hold`: stands still on its own tile.
- * - `step`: moves one tile in its direction. Never Disrupted.
- * - `strike`: hits the tile in its direction. Disrupted if a faster strike hits its actor first.
- * - `reflex`: guards against strikes from its direction, from its Speed on. Disrupted
+ * - `step`: moves one tile in its direction. Never Countered.
+ * - `strike`: hits the tile in its direction. Countered if a faster strike hits its actor first.
+ * - `reflex`: guards against strikes from its direction, from its Speed on. Countered
  *   like a strike.
  */
 export type ActionKind = 'hold' | 'step' | 'strike' | 'reflex';
@@ -77,7 +77,7 @@ export interface CharacterClassDefinition {
   name: string;
   description: string;
   maxHealth: number;
-  basePushPower: number;
+  baseWeight: number;
   availableActionIds: string[];
 }
 
@@ -89,7 +89,7 @@ export interface Combatant {
   facing: Direction;
   health: number;
   maxHealth: number;
-  pushPower: number;
+  weight: number;
   isAlive: boolean;
   isBot?: boolean;
   isDummy?: boolean;
@@ -128,14 +128,14 @@ export type ResolutionEventType =
   | 'step_move'
   | 'step_bounce' // a failed Step; targetId names the combatant it bounced off
   | 'strike_hit'
-  | 'strike_miss'
+  | 'strike_whiff'
   | 'strike_blocked'
   | 'strike_guard_break' // a hit through a frontal Block; targetId names the blocker
   | 'strike_clash'
-  | 'strike_disrupted'
+  | 'strike_countered'
   | 'block_guard'
   | 'block_whiff'
-  | 'block_disrupted' // a Reflex hit by a faster strike before it came up
+  | 'block_countered' // a Reflex hit by a faster strike before it came up
   | 'combatant_defeat';
 
 export interface ScheduledActionSummary {
@@ -160,8 +160,8 @@ export interface ResolutionEvent {
   message: string;
 }
 
-export interface RoundResolutionResult {
-  turnNumber: number;
+export interface CombatCycleResult {
+  cycleNumber: number;
   events: ResolutionEvent[];
   updatedCombatants: Record<string, Combatant>;
   scheduledActions?: Record<string, ScheduledActionSummary>;
@@ -171,7 +171,7 @@ export interface RoundResolutionResult {
 export interface GameState {
   roomCode: string;
   phase: PhaseType;
-  turnNumber: number;
+  cycleNumber: number;
   phaseTimeRemaining: number;
   gridWidth: number;
   gridHeight: number;
@@ -199,11 +199,11 @@ export type ServerMessage =
       type: 'phase_change';
       phase: PhaseType;
       durationSeconds: number;
-      turnNumber: number;
+      cycleNumber: number;
       minDurationSeconds?: number;
       serverTime?: number;
     }
-  | { type: 'resolution_results'; results: RoundResolutionResult }
+  | { type: 'resolution_results'; results: CombatCycleResult }
   | { type: 'pong'; clientTime: number; serverTime: number; rttMs?: number }
   | { type: 'player_joined'; playerId: string; name: string }
   | { type: 'player_left'; playerId: string }

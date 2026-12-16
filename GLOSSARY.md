@@ -46,6 +46,14 @@ _Avoid_: Lock-In, commit, submit, ready-up, order
 The baseline melee combatant equipped with standard movement, average Weight, and a direct physical strike.
 _Avoid_: Knight, fighter, soldier
 
+**Training Dummy**:
+A practice Warrior added on a player's request, placed next to them, that always Holds: a target for testing strikes and Plans.
+_Avoid_: Target dummy, passive bot
+
+**Sparring Bot**:
+A practice Warrior added on a player's request that sets its own Plan each Combat Cycle and fights back.
+_Avoid_: AI, CPU, NPC, active bot
+
 ### Mechanics & Combat
 
 **Action**:

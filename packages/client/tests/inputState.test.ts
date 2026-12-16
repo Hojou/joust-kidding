@@ -152,7 +152,7 @@ describe('PlanningInputState buffering across Combat Cycles', () => {
   it('buffers during locked Planning and carries that buffer into Resolution and next Planning', () => {
     const state = new PlanningInputState();
 
-    // Locked-in choice during Planning Turn 1
+    // Locked-in choice during the Planning Phase of Combat Cycle 1
     state.selectDirection('E', getInputMode('planning', false, true));
     expect(state.selection).toEqual({ action: 'step', direction: 'E' });
 
@@ -163,7 +163,7 @@ describe('PlanningInputState buffering across Combat Cycles', () => {
       buffer: { action: 'step', direction: 'N' },
       choice: { actionId: 'step', direction: 'N' },
     });
-    // Current planning selection stays untouched for the resolving turn
+    // Current planning selection stays untouched for the resolving Combat Cycle
     expect(state.selection).toEqual({ action: 'step', direction: 'E' });
 
     // Buffer survives into Resolution and accepts further refinement
@@ -174,7 +174,7 @@ describe('PlanningInputState buffering across Combat Cycles', () => {
       choice: { actionId: 'strike_fast', direction: 'N' },
     });
 
-    // Flushes on Turn 2 Planning
+    // Flushes when Combat Cycle 2 starts planning
     expect(state.beginPlanningPhase()).toEqual({
       flushed: true,
       selection: { action: 'strike_fast', direction: 'N' },

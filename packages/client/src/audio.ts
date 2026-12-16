@@ -1,5 +1,5 @@
 /**
- * Procedural Audio Cues (glossary): short synthesized sounds for Combat Badge outcomes.
+ * Procedural Audio Cues (glossary): short synthesized sounds for exchange outcomes.
  * Only Guard Break has one so far. The AudioContext starts on first use; browsers keep
  * it silent until the player has interacted with the page, which they have by the time
  * a Resolution Phase plays.

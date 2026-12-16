@@ -1,10 +1,10 @@
 import {
+  CombatCycleResult,
   Combatant,
   Direction,
   MapSize,
   PhaseType,
   Position,
-  RoundResolutionResult,
   ServerMessage,
   TIMING_PRESETS,
   TimingConfig,
@@ -14,7 +14,7 @@ import { AudioCues } from './audio.js';
 import { NetworkManager } from './network.js';
 import { PlanIntent, PlanMachine, PlanView } from './planMachine.js';
 import { ResolutionCue, scheduleResolutionCues } from './resolutionCues.js';
-import { BoardRenderer } from './renderer/board.js';
+import { MapRenderer } from './renderer/map.js';
 import { CharacterMesh } from './renderer/character.js';
 import { EffectsManager } from './renderer/effects.js';
 import { GameScene } from './renderer/scene.js';
@@ -37,7 +37,7 @@ interface ActiveResolutionTimeline {
 
 class GameApp {
   private scene: GameScene;
-  private board: BoardRenderer;
+  private mapRenderer: MapRenderer;
   private effects: EffectsManager;
   private audio = new AudioCues();
   private hud: HudManager;
@@ -77,7 +77,7 @@ class GameApp {
 
   constructor() {
     this.scene = new GameScene('canvas-container');
-    this.board = new BoardRenderer(this.scene.scene, 7, 7);
+    this.mapRenderer = new MapRenderer(this.scene.scene, 7, 7);
     this.effects = new EffectsManager(this.scene.scene);
 
     this.hud = new HudManager({
@@ -95,8 +95,8 @@ class GameApp {
         this.resolutionRunId++;
         this.isResolvingPhase = false;
         this.awaitingResolutionResults = false;
-        this.board.clearAllHighlights();
-        this.board.clearTargetTelegraph();
+        this.mapRenderer.clearAllHighlights();
+        this.mapRenderer.clearTargetTelegraph();
         for (const char of this.characters.values()) {
           char.clearPlanningIntent();
         }
@@ -162,8 +162,8 @@ class GameApp {
     const myChar = this.myPlayerId ? this.characters.get(this.myPlayerId) : undefined;
     const telegraph = view.telegraph;
     if (!telegraph) {
-      this.board.clearHighlight('player');
-      this.board.clearTargetTelegraph();
+      this.mapRenderer.clearHighlight('player');
+      this.mapRenderer.clearTargetTelegraph();
       if (view.mode === 'planning') myChar?.clearPlanningIntent();
       return;
     }
@@ -171,8 +171,8 @@ class GameApp {
     const { actionId, direction, from, target, windUp, next } = telegraph;
     // A preview of the next Plan draws on the Map only, so the outcome's Facing stays.
     if (!next) myChar?.setPlanningIntent(actionId, direction, windUp);
-    this.board.setTargetTelegraph(from.x, from.y, target.x, target.y, actionId, direction, windUp, next);
-    this.board.setHighlight(target.x, target.y, this.actionHighlightColor(actionId), 'player');
+    this.mapRenderer.setTargetTelegraph(from.x, from.y, target.x, target.y, actionId, direction, windUp, next);
+    this.mapRenderer.setHighlight(target.x, target.y, this.actionHighlightColor(actionId), 'player');
   }
 
   private handleServerMessage(msg: ServerMessage) {
@@ -208,7 +208,7 @@ class GameApp {
         this.hud.updatePhase(
           msg.state.phase,
           msg.state.phaseTimeRemaining,
-          msg.state.turnNumber,
+          msg.state.cycleNumber,
           this.combatantCount
         );
         this.hud.updateCombatants(this.localCombatants, this.myPlayerId);
@@ -245,7 +245,7 @@ class GameApp {
         this.hud.updatePhase(
           msg.phase,
           msg.durationSeconds,
-          msg.turnNumber,
+          msg.cycleNumber,
           this.combatantCount
         );
 
@@ -256,21 +256,21 @@ class GameApp {
             this.resolutionRunId++;
             this.isResolvingPhase = false;
             this.awaitingResolutionResults = false;
-            this.board.clearAllHighlights();
-            this.board.clearTargetTelegraph();
+            this.mapRenderer.clearAllHighlights();
+            this.mapRenderer.clearTargetTelegraph();
             for (const char of this.characters.values()) {
               char.clearPlanningIntent();
             }
             this.applyPlan({ kind: 'phase', phase: 'planning' });
 
-            this.hud.logTicker(`--- Turn ${msg.turnNumber} Planning Started ---`);
+            this.hud.logTicker(`--- Combat Cycle ${msg.cycleNumber} Planning Started ---`);
             break;
           }
           case 'resolution': {
             this.isResolvingPhase = true;
             this.awaitingResolutionResults = true;
-            this.board.clearTargetTelegraph();
-            this.board.clearHighlight('player');
+            this.mapRenderer.clearTargetTelegraph();
+            this.mapRenderer.clearHighlight('player');
             for (const [id, char] of this.characters.entries()) {
               if (id === this.myPlayerId) {
                 char.hidePlanningTelegraph();
@@ -363,10 +363,10 @@ class GameApp {
     this.renderPlan();
   }
 
-  private scheduleResolutionTimeline(results: RoundResolutionResult) {
+  private scheduleResolutionTimeline(results: CombatCycleResult) {
     this.awaitingResolutionResults = false;
     const runId = ++this.resolutionRunId;
-    this.board.clearAllHighlights();
+    this.mapRenderer.clearAllHighlights();
 
     const entries: TimelineEntry[] = [];
     const at = (triggerAtMs: number, run: () => void) => {
@@ -398,7 +398,7 @@ class GameApp {
       finished: false,
       onFinish: () => {
         if (runId !== this.resolutionRunId) return;
-        this.board.clearAllHighlights();
+        this.mapRenderer.clearAllHighlights();
         this.localCombatants = JSON.parse(
           JSON.stringify(results.updatedCombatants)
         ) as Record<string, Combatant>;
@@ -433,8 +433,8 @@ class GameApp {
     const mesh = (id: string | undefined) => (id ? this.characters.get(id) : undefined);
     const highlight = (tile: Position | undefined, color: number, key: string, forMs: number) => {
       if (!tile) return;
-      this.board.setHighlight(tile.x, tile.y, color, key);
-      at(cue.atMs + forMs, () => this.board.clearHighlight(key));
+      this.mapRenderer.setHighlight(tile.x, tile.y, color, key);
+      at(cue.atMs + forMs, () => this.mapRenderer.clearHighlight(key));
     };
 
     switch (cue.kind) {
@@ -445,7 +445,7 @@ class GameApp {
         at(cue.atMs, () => {
           const actor = mesh(cue.combatantId);
           const leadMs = cue.impactAtMs - cue.atMs;
-          if (cue.disrupted) {
+          if (cue.countered) {
             actor?.animateWindUpHold(cue.actionId, leadMs);
           } else {
             const isSelf = cue.combatantId === this.myPlayerId;
@@ -486,7 +486,7 @@ class GameApp {
       case 'guard_whiff':
         at(cue.atMs, () => void mesh(cue.combatantId)?.animateBounce());
         return;
-      case 'guard_disrupted':
+      case 'guard_countered':
         at(cue.atMs, () => {
           void mesh(cue.combatantId)?.animateBounce();
           this.scene.triggerShake(0.09, 95);
@@ -560,9 +560,9 @@ class GameApp {
         this.scene.triggerShake(0.16, 130);
         return;
       case 'whiff':
-        highlight(tile, 0x64748b, `combat_miss_${cue.combatantId}`, 200);
+        highlight(tile, 0x64748b, `combat_whiff_${cue.combatantId}`, 200);
         return;
-      case 'disrupted':
+      case 'countered':
         void actor?.animateBounce();
         this.scene.triggerShake(0.09, 95);
         return;
@@ -579,7 +579,7 @@ class GameApp {
     if ((event.target as HTMLElement).closest('.interactive')) return;
 
     this.raycaster.setFromCamera(this.mouse, this.scene.camera);
-    const intersects = this.raycaster.intersectObjects(this.board.group.children);
+    const intersects = this.raycaster.intersectObjects(this.mapRenderer.group.children);
 
     const [firstHit] = intersects;
     if (firstHit) {
@@ -659,7 +659,7 @@ class GameApp {
       }
     }
 
-    this.board.update(now);
+    this.mapRenderer.update(now);
 
     for (const char of this.characters.values()) {
       char.update(this.scene.camera);

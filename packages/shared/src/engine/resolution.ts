@@ -4,11 +4,11 @@ import {
   ActionChoice,
   ActionDefinition,
   ActionOutcome,
+  CombatCycleResult,
   Combatant,
   Direction,
   Position,
   ResolutionEvent,
-  RoundResolutionResult,
   ScheduledActionSummary,
 } from '../types.js';
 import { holdAction, normalizeAction } from './actionChoice.js';
@@ -25,7 +25,7 @@ interface ScheduledAction {
   originPos: Position;
   /** Where the actor stands once its Step has landed: its origin unless it moved. */
   landingPos: Position;
-  isDisrupted: boolean;
+  isCountered: boolean;
 }
 
 /** What one Combat Cycle's stages share while they resolve it. */
@@ -42,7 +42,6 @@ interface StepAttempt {
   id: string;
   origin: Position;
   target: Position;
-  /** Weight (glossary); `pushPower` in code until #34. */
   weight: number;
 }
 
@@ -169,7 +168,7 @@ function scheduleActions(
       targetPos: action.target,
       originPos: { ...combatant.position },
       landingPos: { ...combatant.position },
-      isDisrupted: false,
+      isCountered: false,
     });
   }
 }
@@ -178,7 +177,7 @@ function scheduleActions(
  * Stage 2: movement. Every Step lands at its own Speed (ADR 0007), so Steps at one Speed
  * land together, resolved to a fixpoint by `resolveSteps`. A tile counts as occupied
  * until its occupant's Step has landed, and a tile left by an earlier Step is free.
- * Strikes never move anyone and Steps are never Disrupted, so movement settles on its
+ * Strikes never move anyone and Steps are never Countered, so movement settles on its
  * own, before the combat timeline reads where everyone stands.
  */
 function resolveMovement(state: CycleState): void {
@@ -191,7 +190,7 @@ function resolveMovement(state: CycleState): void {
       id: s.actorId,
       origin: s.originPos,
       target: s.targetPos,
-      weight: requireEntry(state.combatants, s.actorId, 'combatant').pushPower,
+      weight: requireEntry(state.combatants, s.actorId, 'combatant').weight,
     }));
     const bounced = resolveSteps(attempts, occupants);
 
@@ -224,8 +223,8 @@ function resolveMovement(state: CycleState): void {
  *
  * - Reflexes come up first, so a Reflex intercepts a strike only if its Speed is at or
  *   below the strike's.
- * - A pending strike or Reflex is Disrupted if a faster strike hit its actor. A strike
- *   at the same Speed never Disrupts or cancels another.
+ * - A pending strike or Reflex is Countered if a faster strike hit its actor. A strike
+ *   at the same Speed never Counters or cancels another.
  * - Two strikes at the same Speed that point at each other's actors Clash.
  * - A combatant whose health reaches 0 is defeated once its Speed has resolved, so
  *   every strike at that Speed still lands, including its own.
@@ -249,21 +248,21 @@ function resolveCombat(state: CycleState): void {
   for (const group of bySpeed(timeline)) {
     const pending = group.filter((s) => combatantOf(s.actorId).isAlive);
 
-    for (const s of pending.filter((p) => p.isDisrupted)) {
+    for (const s of pending.filter((p) => p.isCountered)) {
       const combatant = combatantOf(s.actorId);
-      outcomes.set(s.actorId, 'disrupted');
+      outcomes.set(s.actorId, 'countered');
       events.push({
         speedTimestamp: s.effectiveSpeed,
-        type: s.def.kind === 'reflex' ? 'block_disrupted' : 'strike_disrupted',
+        type: s.def.kind === 'reflex' ? 'block_countered' : 'strike_countered',
         actorId: s.actorId,
         message:
           s.def.kind === 'reflex'
-            ? `⚠️ DISRUPTED! ${combatant.name}'s ${s.def.name} was knocked aside by a faster strike!`
-            : `⚠️ DISRUPTED! ${combatant.name}'s attack was interrupted by a faster strike!`,
+            ? `⚠️ COUNTERED! ${combatant.name}'s ${s.def.name} was Countered by a faster strike!`
+            : `⚠️ COUNTERED! ${combatant.name}'s attack was Countered by a faster strike!`,
       });
     }
 
-    for (const s of pending.filter((p) => p.def.kind === 'reflex' && !p.isDisrupted)) {
+    for (const s of pending.filter((p) => p.def.kind === 'reflex' && !p.isCountered)) {
       guards.set(s.actorId, s.targetPos);
       events.push({
         speedTimestamp: s.effectiveSpeed,
@@ -275,7 +274,7 @@ function resolveCombat(state: CycleState): void {
       });
     }
 
-    const strikes = pending.filter((p) => p.def.kind === 'strike' && !p.isDisrupted);
+    const strikes = pending.filter((p) => p.def.kind === 'strike' && !p.isCountered);
     const clashing = new Set<string>();
     for (const [i, a] of strikes.entries()) {
       for (const b of strikes.slice(i + 1)) {
@@ -322,7 +321,7 @@ function resolveCombat(state: CycleState): void {
   }
 }
 
-/** One strike that neither Clashed nor was Disrupted: a Whiff, a Block or a hit. */
+/** One strike that neither Clashed nor was Countered: a Whiff, a Block or a hit. */
 function resolveStrike(
   state: CycleState,
   strike: ScheduledAction,
@@ -344,7 +343,7 @@ function resolveStrike(
     outcomes.set(strike.actorId, 'whiff');
     events.push({
       speedTimestamp: speed,
-      type: 'strike_miss',
+      type: 'strike_whiff',
       actorId: strike.actorId,
       toPosition: strike.targetPos,
       message: `${attacker.name} swung into empty air at (${strike.targetPos.x}, ${strike.targetPos.y}). (WHIFF)`,
@@ -390,9 +389,9 @@ function resolveStrike(
       : `💥 HIT! ${attacker.name} struck ${defender.name} for ${def.damage} damage! (${defender.health} HP left)`,
   });
 
-  // Disruption: a slower strike or Reflex the defender still has pending never happens.
-  const disruptable = target.def.kind === 'strike' || target.def.kind === 'reflex';
-  if (disruptable && target.effectiveSpeed > speed) target.isDisrupted = true;
+  // Counter: a slower strike or Reflex the defender still has pending never happens.
+  const counterable = target.def.kind === 'strike' || target.def.kind === 'reflex';
+  if (counterable && target.effectiveSpeed > speed) target.isCountered = true;
 
   if (wasStanding && defender.health <= 0) {
     events.push({
@@ -411,14 +410,14 @@ function resolveStrike(
  * illegal one (see `normalizeAction`) becomes Hold. `catalogue` holds the Actions and
  * classes the rules read; tests may pass their own.
  */
-export function resolveTurn(
-  turnNumber: number,
+export function resolveCombatCycle(
+  cycleNumber: number,
   combatants: Record<string, Combatant>,
   actions: Readonly<Record<string, ActionChoice>>,
   gridWidth: number,
   gridHeight: number,
   catalogue: ActionCatalogue = CATALOGUE
-): RoundResolutionResult {
+): CombatCycleResult {
   const state: CycleState = {
     combatants: JSON.parse(JSON.stringify(combatants)),
     scheduled: new Map(),
@@ -494,7 +493,7 @@ export function resolveTurn(
   events.sort((a, b) => (a.speedTimestamp ?? 0) - (b.speedTimestamp ?? 0));
 
   return {
-    turnNumber,
+    cycleNumber,
     events,
     updatedCombatants,
     scheduledActions,
