@@ -6,6 +6,13 @@ export class NetworkManager {
   private onMessageCallback: (msg: ServerMessage) => void;
   private pingInterval: number | null = null;
 
+  /** PROTOTYPE (#17): read by the browser test hook. */
+  public get status(): 'connecting' | 'open' | 'closed' {
+    const state = this.socket?.readyState;
+    if (state === WebSocket.OPEN) return 'open';
+    return state === WebSocket.CONNECTING ? 'connecting' : 'closed';
+  }
+
   constructor(url: string, onMessage: (msg: ServerMessage) => void) {
     this.url = url;
     this.onMessageCallback = onMessage;

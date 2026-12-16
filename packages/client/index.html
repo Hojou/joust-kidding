@@ -610,7 +610,7 @@
           <div class="logo-pill">
             <span>⚔️</span>
             <span>Joust Kidding</span>
-            <span id="hud-ping" style="color: #94a3b8; font-weight: 600; font-size: 11px;"></span>
+            <span id="hud-ping" data-testid="ping" style="color: #94a3b8; font-weight: 600; font-size: 11px;"></span>
           </div>
 
           <!-- Main Player Health & Tactical Status HUD -->
@@ -621,7 +621,7 @@
                 <span class="player-name" id="hud-player-name">Warrior (You)</span>
               </div>
               <div class="vitality-hp-number" id="hud-hp-number">
-                <span class="hp-current" id="hud-hp-curr">100</span><span class="hp-divider">/</span><span class="hp-max" id="hud-hp-max">100</span> <span class="hp-unit">HP</span>
+                <span class="hp-current" id="hud-hp-curr" data-testid="self-hp">100</span><span class="hp-divider">/</span><span class="hp-max" id="hud-hp-max">100</span> <span class="hp-unit">HP</span>
               </div>
             </div>
 
@@ -636,7 +636,7 @@
             </div>
 
             <div class="vitality-status-row">
-              <div class="tactical-status-badge" id="hud-tactical-status">
+              <div class="tactical-status-badge" id="hud-tactical-status" data-testid="self-status">
                 🟢 READY • 100 HP
               </div>
               <div class="hits-remaining" id="hud-hits-remaining">
@@ -648,57 +648,57 @@
 
         <!-- Center: Combat Cycle & Phase Card -->
         <div class="cycle-timer-card" id="cycle-timer-card">
-          <span class="cycle-label" id="cycle-display">Cycle 1</span>
-          <span class="timer-display" id="time-display">3</span>
-          <span class="phase-tag" id="phase-display">PLANNING PHASE</span>
+          <span class="cycle-label" id="cycle-display" data-testid="combat-cycle">Cycle 1</span>
+          <span class="timer-display" id="time-display" data-testid="phase-timer">3</span>
+          <span class="phase-tag" id="phase-display" data-testid="phase">PLANNING PHASE</span>
         </div>
 
         <!-- Top Right: Actions & Combatant Health Roster -->
         <div class="top-right-panel">
           <div class="top-actions interactive">
-            <button class="btn" id="btn-pace" title="Switch round pace between Normal (2.5s max) and Blitz (1.2s max)">⚡ Pace: Normal (2.5s)</button>
-            <button class="btn" id="btn-add-dummy" title="Spawn an immobile dummy right next to you to test attacks and telegraphs">+ Add Training Dummy (Passive)</button>
-            <button class="btn" id="btn-add-bot" title="Spawn an aggressive AI bot that fights back">+ Add Sparring Bot (Active)</button>
-            <button class="btn btn-primary" id="btn-restart">Restart Round</button>
+            <button class="btn" id="btn-pace" data-testid="toggle-pace" title="Switch round pace between Normal (2.5s max) and Blitz (1.2s max)">⚡ Pace: Normal (2.5s)</button>
+            <button class="btn" id="btn-add-dummy" data-testid="add-dummy" title="Spawn an immobile dummy right next to you to test attacks and telegraphs">+ Add Training Dummy (Passive)</button>
+            <button class="btn" id="btn-add-bot" data-testid="add-bot" title="Spawn an aggressive AI bot that fights back">+ Add Sparring Bot (Active)</button>
+            <button class="btn btn-primary" id="btn-restart" data-testid="restart-round">Restart Round</button>
           </div>
           <div class="combatants-roster interactive" id="combatants-roster">
             <div class="roster-title">
               <span>Arena Fighters</span>
               <span>HP</span>
             </div>
-            <div class="roster-list" id="roster-list"></div>
+            <div class="roster-list" id="roster-list" data-testid="roster"></div>
           </div>
         </div>
       </div>
 
-      <div id="event-ticker"></div>
+      <div id="event-ticker" data-testid="event-ticker"></div>
 
       <!-- Bottom Action Dock & Critical Retreat Warning -->
       <div class="bottom-bar">
         <div class="bottom-dock-container">
-          <div class="critical-retreat-alert" id="critical-retreat-alert">
+          <div class="critical-retreat-alert" id="critical-retreat-alert" data-testid="critical-alert">
             🚨 CRITICAL HEALTH! One strike will defeat you — consider retreating or moving away!
           </div>
 
-          <div class="outcome-callouts" id="outcome-callouts"></div>
+          <div class="outcome-callouts" id="outcome-callouts" data-testid="outcome-callouts"></div>
 
           <div class="action-dock interactive">
-            <div class="action-slot selected" id="slot-step" data-action="step">
+            <div class="action-slot selected" id="slot-step" data-testid="action-step" data-action="step">
               <span class="key-hint">WASD • Default</span>
               <span class="action-name">🚶 Step</span>
               <span class="action-speed" data-action-speed="step"></span>
             </div>
-            <div class="action-slot" id="slot-strike-fast" data-action="strike_fast">
+            <div class="action-slot" id="slot-strike-fast" data-testid="action-strike_fast" data-action="strike_fast">
               <span class="key-hint">U • [X]</span>
               <span class="action-name">⚡ Fast Strike</span>
               <span class="action-speed" data-action-speed="strike_fast" style="color: #fbbf24;"></span>
             </div>
-            <div class="action-slot" id="slot-strike-heavy" data-action="strike_heavy">
+            <div class="action-slot" id="slot-strike-heavy" data-testid="action-strike_heavy" data-action="strike_heavy">
               <span class="key-hint">I • [Y]</span>
               <span class="action-name">💥 Heavy Strike</span>
               <span class="action-speed" data-action-speed="strike_heavy" style="color: #f87171;"></span>
             </div>
-            <div class="action-slot" id="slot-block" data-action="block">
+            <div class="action-slot" id="slot-block" data-testid="action-block" data-action="block">
               <span class="key-hint">O • [B]</span>
               <span class="action-name">🛡️ Block</span>
               <span class="action-speed" data-action-speed="block" style="color: #67e8f9;"></span>
@@ -707,22 +707,22 @@
             <!-- Directional Pad -->
             <div class="direction-pad">
               <div></div>
-              <button class="d-btn" id="d-N">↑</button>
+              <button class="d-btn" id="d-N" data-testid="direction-N">↑</button>
               <div></div>
-              <button class="d-btn" id="d-W">←</button>
-              <button class="d-btn active" id="d-STAY">•</button>
-              <button class="d-btn" id="d-E">→</button>
+              <button class="d-btn" id="d-W" data-testid="direction-W">←</button>
+              <button class="d-btn active" id="d-STAY" data-testid="direction-none">•</button>
+              <button class="d-btn" id="d-E" data-testid="direction-E">→</button>
               <div></div>
-              <button class="d-btn" id="d-S">↓</button>
+              <button class="d-btn" id="d-S" data-testid="direction-S">↓</button>
               <div></div>
             </div>
 
-            <div class="action-slot" id="slot-cancel" style="border-color: rgba(239, 68, 68, 0.4); cursor: pointer;">
+            <div class="action-slot" id="slot-cancel" data-testid="action-cancel" style="border-color: rgba(239, 68, 68, 0.4); cursor: pointer;">
               <span class="key-hint">Space • [A]</span>
               <span class="action-name" style="color: #f87171;">✕ Cancel</span>
             </div>
 
-            <div class="committed-badge" id="committed-badge">AIM WITH WASD / CLICK</div>
+            <div class="committed-badge" id="committed-badge" data-testid="plan-status">AIM WITH WASD / CLICK</div>
           </div>
         </div>
       </div>

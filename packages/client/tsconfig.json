@@ -17,5 +17,5 @@
     "noFallthroughCasesInSwitch": true,
     "customConditions": ["@game/source"]
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests", "e2e", "playwright.prototype.config.ts"]
 }

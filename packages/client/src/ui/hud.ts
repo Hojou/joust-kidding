@@ -241,6 +241,7 @@ export class HudManager {
       const isSelf = c.id === myPlayerId;
       const item = document.createElement('div');
       item.className = 'roster-item';
+      item.dataset['testid'] = `roster-${c.id}`;
 
       const header = document.createElement('div');
       header.className = 'roster-item-header';
@@ -352,6 +353,7 @@ export class HudManager {
       ...callouts.map((c) => {
         const el = document.createElement('div');
         el.className = `outcome-callout ${c.colour}`;
+        el.dataset['testid'] = 'outcome-callout';
         el.textContent = outcomeCalloutText(c);
         return el;
       })

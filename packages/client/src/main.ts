@@ -14,6 +14,7 @@ import { AudioCues } from './audio.js';
 import { NetworkManager } from './network.js';
 import { PlanIntent, PlanMachine, PlanView } from './planMachine.js';
 import { ResolutionCue, scheduleResolutionCues } from './resolutionCues.js';
+import { installTestHook } from './testHook.prototype.js';
 import { MapRenderer } from './renderer/map.js';
 import { CharacterMesh } from './renderer/character.js';
 import { EffectsManager } from './renderer/effects.js';
@@ -58,6 +59,10 @@ class GameApp {
   private isResolvingPhase = false;
   private awaitingResolutionResults = false;
   private currentPhase: PhaseType = 'waiting';
+  // PROTOTYPE (#17): kept only for the browser test hook.
+  private combatCycle = 0;
+  private lastResult: CombatCycleResult | null = null;
+  private messageCount = 0;
   private combatantCount = 1;
   private currentTiming: TimingConfig = { ...TIMING_PRESETS.normal };
 
@@ -112,7 +117,9 @@ class GameApp {
 
     const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsHost = window.location.hostname || 'localhost';
-    const wsUrl = `${wsProto}//${wsHost}:3001`;
+    // PROTOTYPE (#17): the e2e config runs its own server on another port.
+    const wsPort = import.meta.env.VITE_WS_PORT ?? '3001';
+    const wsUrl = `${wsProto}//${wsHost}:${wsPort}`;
 
     this.network = new NetworkManager(wsUrl, this.handleServerMessage.bind(this));
 
@@ -120,6 +127,27 @@ class GameApp {
     window.addEventListener('click', this.onMouseClick.bind(this));
 
     this.animate();
+
+    // PROTOTYPE (#17): the read-only browser test hook. Vite replaces both conditions with
+    // constants, so a production build without VITE_TEST_HOOK=1 drops this branch, and with
+    // it the hook module (it has no side effects on import).
+    if (import.meta.env.DEV || import.meta.env.VITE_TEST_HOOK === '1') {
+      installTestHook({
+        connection: () => this.network.status,
+        selfId: () => this.myPlayerId,
+        phase: () => this.currentPhase,
+        combatCycle: () => this.combatCycle,
+        timing: () => this.currentTiming,
+        combatants: () => this.localCombatants,
+        plan: () => this.plan.view,
+        planLocked: () => this.plan.isLocked,
+        outcomePlaying: () =>
+          this.awaitingResolutionResults ||
+          (this.activeTimeline !== null && !this.activeTimeline.finished),
+        lastResult: () => this.lastResult,
+        messageCount: () => this.messageCount,
+      });
+    }
   }
 
   private finalizeActiveTimelineIfPending(): void {
@@ -176,8 +204,10 @@ class GameApp {
   }
 
   private handleServerMessage(msg: ServerMessage) {
+    this.messageCount++;
     switch (msg.type) {
       case 'state_sync': {
+        this.combatCycle = msg.state.cycleNumber;
         if (msg.state.timingConfig) {
           this.currentTiming = msg.state.timingConfig;
           this.hud.updateTimingConfig(this.currentTiming);
@@ -240,6 +270,7 @@ class GameApp {
       }
       case 'phase_change': {
         this.currentPhase = msg.phase;
+        this.combatCycle = msg.cycleNumber;
         this.phaseStartTime = performance.now();
         this.phaseDurationMs = msg.durationSeconds * 1000;
         this.hud.updatePhase(
@@ -365,6 +396,7 @@ class GameApp {
 
   private scheduleResolutionTimeline(results: CombatCycleResult) {
     this.awaitingResolutionResults = false;
+    this.lastResult = results;
     const runId = ++this.resolutionRunId;
     this.mapRenderer.clearAllHighlights();
 
