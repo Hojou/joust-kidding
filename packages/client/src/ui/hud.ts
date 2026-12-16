@@ -29,7 +29,7 @@ const DIRECTION_BUTTONS: ReadonlyArray<readonly [string, Direction | undefined]>
 ];
 
 export class HudManager {
-  private turnDisplay: HTMLElement;
+  private cycleDisplay: HTMLElement;
   private timeDisplay: HTMLElement;
   private phaseDisplay: HTMLElement;
   private slotStep: HTMLElement;
@@ -43,7 +43,7 @@ export class HudManager {
   private pacingBarFill: HTMLElement;
   private hudPing: HTMLElement;
   private btnPace: HTMLElement;
-  private turnTimerCard: HTMLElement;
+  private cycleTimerCard: HTMLElement;
 
   // Vitality & Danger HUD elements
   private playerVitalityCard: HTMLElement;
@@ -59,7 +59,7 @@ export class HudManager {
   private rosterList: HTMLElement;
 
   constructor(callbacks: HudCallbacks) {
-    this.turnDisplay = requireElement('turn-display');
+    this.cycleDisplay = requireElement('cycle-display');
     this.timeDisplay = requireElement('time-display');
     this.phaseDisplay = requireElement('phase-display');
     this.committedBadge = requireElement('committed-badge');
@@ -68,7 +68,7 @@ export class HudManager {
     this.pacingBarFill = requireElement('pacing-bar-fill');
     this.hudPing = requireElement('hud-ping');
     this.btnPace = requireElement('btn-pace');
-    this.turnTimerCard = requireElement('turn-timer-card');
+    this.cycleTimerCard = requireElement('cycle-timer-card');
 
     // Action Slots
     this.slotStep = requireElement('slot-step');
@@ -297,30 +297,30 @@ export class HudManager {
     }
   }
 
-  public updatePhase(phase: PhaseType, _timeRemaining: number, turnNumber: number, combatantCount = 2) {
+  public updatePhase(phase: PhaseType, _timeRemaining: number, cycleNumber: number, combatantCount = 2) {
     const soloTag = combatantCount === 1 ? ' (Solo)' : '';
-    this.turnDisplay.textContent = `Turn ${turnNumber}${soloTag}`;
+    this.cycleDisplay.textContent = `Cycle ${cycleNumber}${soloTag}`;
 
     if (phase === 'planning') {
       this.phaseDisplay.textContent = combatantCount === 1 ? 'SOLO PRACTICE (PLANNING)' : 'PLANNING PHASE';
       this.phaseDisplay.className = 'phase-tag';
       this.pacingBarFill.classList.remove('resolution');
-      this.turnTimerCard.classList.remove('resolution');
+      this.cycleTimerCard.classList.remove('resolution');
     } else if (phase === 'resolution') {
       this.phaseDisplay.textContent = combatantCount === 1 ? 'RESOLVING ACTION...' : 'RESOLVING COMBAT...';
       this.phaseDisplay.className = 'phase-tag resolution';
       this.pacingBarFill.classList.add('resolution');
-      this.turnTimerCard.classList.add('resolution');
+      this.cycleTimerCard.classList.add('resolution');
     } else if (phase === 'round_over') {
       this.phaseDisplay.textContent = 'ROUND OVER';
       this.phaseDisplay.className = 'phase-tag resolution';
       this.pacingBarFill.classList.remove('resolution');
-      this.turnTimerCard.classList.add('resolution');
+      this.cycleTimerCard.classList.add('resolution');
     } else {
       this.phaseDisplay.textContent = 'WAITING FOR PLAYERS';
       this.phaseDisplay.className = 'phase-tag';
       this.pacingBarFill.classList.remove('resolution');
-      this.turnTimerCard.classList.remove('resolution');
+      this.cycleTimerCard.classList.remove('resolution');
     }
   }
 

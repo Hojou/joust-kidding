@@ -6,15 +6,15 @@ import {
   HEAVY_STRIKE_ACTION,
   STEP_ACTION,
 } from '../src/config/actions.js';
-import { resolveTurn } from '../src/engine/resolution.js';
+import { resolveCombatCycle } from '../src/engine/resolution.js';
 import {
   ActionOutcome,
+  CombatCycleResult,
   Combatant,
   Direction,
   Position,
   QueuedAction,
   ResolutionEventType,
-  RoundResolutionResult,
 } from '../src/types.js';
 
 // Stagger rules from ADR 0007: each Action's data sets the Stagger its own actor gets
@@ -30,7 +30,7 @@ function warrior(id: string, position: Position, facing: Direction, stagger = 0)
     facing,
     health: 100,
     maxHealth: 100,
-    pushPower: 2,
+    weight: 2,
     isAlive: true,
     stagger,
   };
@@ -44,8 +44,8 @@ function hold(combatantId: string): QueuedAction {
   return { combatantId, actionId: 'hold' };
 }
 
-function resolve(combatants: Combatant[], actions: QueuedAction[]): RoundResolutionResult {
-  return resolveTurn(
+function resolve(combatants: Combatant[], actions: QueuedAction[]): CombatCycleResult {
+  return resolveCombatCycle(
     1,
     Object.fromEntries(combatants.map((c) => [c.id, c])),
     Object.fromEntries(actions.map((a) => [a.combatantId, a])),
@@ -85,7 +85,7 @@ const outcomeCases: OutcomeCase[] = [
       name: `${strike.name} whiff`,
       actionId: strike.id,
       outcome: 'whiff',
-      event: 'strike_miss',
+      event: 'strike_whiff',
       combatants: () => [a(), bFarAway()],
       actions: [act('a', strike.id, 'E'), hold('b')],
     },
@@ -99,19 +99,19 @@ const outcomeCases: OutcomeCase[] = [
     },
   ]),
   {
-    name: 'Heavy Strike disrupted',
+    name: 'Heavy Strike countered',
     actionId: HEAVY_STRIKE_ACTION.id,
-    outcome: 'disrupted',
-    event: 'strike_disrupted',
+    outcome: 'countered',
+    event: 'strike_countered',
     combatants: () => [a(), b()],
     actions: [act('a', 'strike_heavy', 'E'), act('b', 'strike_fast', 'W')],
   },
   {
-    // A Staggered Fast Strike is slow enough for an un-Staggered one to Disrupt it.
-    name: 'Fast Strike disrupted',
+    // A Staggered Fast Strike is slow enough for an un-Staggered one to Counter it.
+    name: 'Fast Strike countered',
     actionId: FAST_STRIKE_ACTION.id,
-    outcome: 'disrupted',
-    event: 'strike_disrupted',
+    outcome: 'countered',
+    event: 'strike_countered',
     combatants: () => [a(0.15), b()],
     actions: [act('a', 'strike_fast', 'E'), act('b', 'strike_fast', 'W')],
   },
@@ -159,7 +159,7 @@ const outcomeCases: OutcomeCase[] = [
     actions: [act('a', 'strike_heavy', 'E'), act('b', 'block', 'W')],
     actor: 'b',
   },
-  // Block `disrupted` needs a strike faster than Block: see resolution.timeline.test.ts.
+  // Block `countered` needs a strike faster than Block: see resolution.timeline.test.ts.
   {
     name: 'Step moved',
     actionId: STEP_ACTION.id,
@@ -215,7 +215,7 @@ describe('Stagger from Action outcomes (ADR 0007)', () => {
       expect.arrayContaining(['strike_hit', 'strike_blocked'])
     );
 
-    const second = resolveTurn(
+    const second = resolveCombatCycle(
       2,
       first.updatedCombatants,
       {
@@ -234,7 +234,7 @@ describe('Stagger from Action outcomes (ADR 0007)', () => {
     expect(speedOf('d', 'block_guard')).toBe(BLOCK_ACTION.baseSpeed);
   });
 
-  it('keeps the mirror match: a Fast Strike with the largest Stagger still Disrupts a Heavy Strike', () => {
+  it('keeps the mirror match: a Fast Strike with the largest Stagger still Counters a Heavy Strike', () => {
     const largestStagger = Math.max(
       ...Object.values(ACTIONS).flatMap((action) => Object.values(action.staggerByOutcome))
     );
@@ -244,7 +244,7 @@ describe('Stagger from Action outcomes (ADR 0007)', () => {
       [act('a', 'strike_fast', 'E'), act('b', 'strike_heavy', 'W')]
     );
 
-    expect(result.events.find((e) => e.type === 'strike_disrupted')?.actorId).toBe('b');
+    expect(result.events.find((e) => e.type === 'strike_countered')?.actorId).toBe('b');
     expect(result.updatedCombatants.a?.health).toBe(100);
     expect(result.updatedCombatants.b?.health).toBe(100 - FAST_STRIKE_ACTION.damage);
   });

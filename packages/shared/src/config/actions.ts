@@ -17,20 +17,20 @@ export const FAST_STRIKE_ACTION: ActionDefinition = {
   id: 'strike_fast',
   kind: 'strike',
   name: 'Fast Strike',
-  description: 'A swift jab (0.15s wind-up, 0.05s execute) that disrupts slower attacks before they execute.',
+  description: 'A swift jab (0.15s wind-up, 0.05s execute) that Counters slower attacks before they execute.',
   windUpTime: 0.15,
   baseSpeed: 0.20,
   range: 1,
   damage: 15,
   staggerApplies: true,
-  staggerByOutcome: { hit: 0, blocked: 0.15, whiff: 0.15, disrupted: 0.15, clash: 0 },
+  staggerByOutcome: { hit: 0, blocked: 0.15, whiff: 0.15, countered: 0.15, clash: 0 },
 };
 
 export const HEAVY_STRIKE_ACTION: ActionDefinition = {
   id: 'strike_heavy',
   kind: 'strike',
   name: 'Heavy Strike',
-  description: 'A devastating swing (0.35s wind-up, 0.15s execute) dealing 35 damage. Breaks through a Block, but vulnerable to disruption.',
+  description: 'A devastating swing (0.35s wind-up, 0.15s execute) dealing 35 damage. Breaks through a Block, but a faster strike can Counter it.',
   windUpTime: 0.35,
   baseSpeed: 0.50,
   range: 1,
@@ -38,7 +38,7 @@ export const HEAVY_STRIKE_ACTION: ActionDefinition = {
   breaksGuard: true,
   staggerApplies: true,
   // Never Blocked: it breaks the guard instead (Guard Break), which counts as a hit.
-  staggerByOutcome: { hit: 0, whiff: 0.25, disrupted: 0.25, clash: 0 },
+  staggerByOutcome: { hit: 0, whiff: 0.25, countered: 0.25, clash: 0 },
 };
 
 export const BLOCK_ACTION: ActionDefinition = {
@@ -51,7 +51,7 @@ export const BLOCK_ACTION: ActionDefinition = {
   range: 0,
   damage: 0,
   staggerApplies: false,
-  staggerByOutcome: { intercepted: 0, broken: 0.2, whiff: 0.2, disrupted: 0.2 },
+  staggerByOutcome: { intercepted: 0, broken: 0.2, whiff: 0.2, countered: 0.2 },
 };
 
 /**

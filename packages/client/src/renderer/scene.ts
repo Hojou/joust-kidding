@@ -35,7 +35,7 @@ export class GameScene {
 
     // Position camera for true isometric angle (45 deg yaw, ~35.264 deg pitch)
     this.camera.position.copy(this.baseCameraPos);
-    this.camera.lookAt(this.lookTarget); // center of 7x7 board
+    this.camera.lookAt(this.lookTarget); // center of the 7x7 Map
 
     // 3. Renderer with antialiasing and shadow support
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });

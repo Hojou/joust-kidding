@@ -5,13 +5,13 @@ import {
   FAST_STRIKE_ACTION,
   HEAVY_STRIKE_ACTION,
 } from '../src/config/actions.js';
-import { resolveTurn } from '../src/engine/resolution.js';
+import { resolveCombatCycle } from '../src/engine/resolution.js';
 import {
+  CombatCycleResult,
   Combatant,
   Direction,
   Position,
   QueuedAction,
-  RoundResolutionResult,
 } from '../src/types.js';
 
 // Guard Break (ADR 0007): a strike flagged `breaksGuard` lands through a frontal Block
@@ -26,7 +26,7 @@ function warrior(id: string, position: Position, facing: Direction, health = 100
     facing,
     health,
     maxHealth: 100,
-    pushPower: 2,
+    weight: 2,
     isAlive: true,
     stagger: 0,
   };
@@ -36,8 +36,8 @@ function act(combatantId: string, actionId: string, direction: Direction): Queue
   return { combatantId, actionId, direction };
 }
 
-function resolve(combatants: Combatant[], actions: QueuedAction[]): RoundResolutionResult {
-  return resolveTurn(
+function resolve(combatants: Combatant[], actions: QueuedAction[]): CombatCycleResult {
+  return resolveCombatCycle(
     1,
     Object.fromEntries(combatants.map((c) => [c.id, c])),
     Object.fromEntries(actions.map((a) => [a.combatantId, a])),

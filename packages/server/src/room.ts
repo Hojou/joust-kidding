@@ -10,7 +10,7 @@ import {
   NormalizedAction,
   PhaseType,
   QueuedAction,
-  resolveTurn,
+  resolveCombatCycle,
   ServerMessage,
   TIMING_PRESETS,
   TimingConfig,
@@ -49,7 +49,7 @@ export class GameRoom {
   public gridWidth = 7;
   public gridHeight = 7;
   public phase: PhaseType = 'waiting';
-  public turnNumber = 0;
+  public cycleNumber = 0;
   public timing: TimingConfig = { ...TIMING_PRESETS.normal };
 
   private combatants: Record<string, Combatant> = {};
@@ -188,7 +188,7 @@ export class GameRoom {
       facing: spawn.facing,
       health: WARRIOR_CLASS.maxHealth,
       maxHealth: WARRIOR_CLASS.maxHealth,
-      pushPower: WARRIOR_CLASS.basePushPower,
+      weight: WARRIOR_CLASS.baseWeight,
       isAlive: true,
       stagger: 0,
       isBot: false,
@@ -254,7 +254,7 @@ export class GameRoom {
       facing: spawn.facing,
       health: WARRIOR_CLASS.maxHealth,
       maxHealth: WARRIOR_CLASS.maxHealth,
-      pushPower: WARRIOR_CLASS.basePushPower,
+      weight: WARRIOR_CLASS.baseWeight,
       isAlive: true,
       stagger: 0,
       isBot: true,
@@ -419,7 +419,7 @@ export class GameRoom {
     this.clearAllTimers();
     this.isResolving = false;
     this.phase = 'planning';
-    this.turnNumber = 1;
+    this.cycleNumber = 1;
     this.winnerId = undefined;
     this.queuedActions = {};
     this.lockedInPlayers.clear();
@@ -489,7 +489,7 @@ export class GameRoom {
       phase: 'planning',
       durationSeconds: this.timing.maxPlanningMs / 1000,
       minDurationSeconds: this.timing.minPlanningMs / 1000,
-      turnNumber: this.turnNumber,
+      cycleNumber: this.cycleNumber,
       serverTime: this.planningStartTime,
     });
     this.syncState();
@@ -507,8 +507,8 @@ export class GameRoom {
     this.phase = 'resolution';
 
     // Execute deterministic resolution pipeline; anyone without a Lock-In Holds
-    const result = resolveTurn(
-      this.turnNumber,
+    const result = resolveCombatCycle(
+      this.cycleNumber,
       this.combatants,
       this.queuedActions,
       this.gridWidth,
@@ -522,7 +522,7 @@ export class GameRoom {
       type: 'phase_change',
       phase: 'resolution',
       durationSeconds: this.timing.resolutionMs / 1000,
-      turnNumber: this.turnNumber,
+      cycleNumber: this.cycleNumber,
       serverTime: Date.now(),
     });
 
@@ -547,7 +547,7 @@ export class GameRoom {
         return;
       }
 
-      this.turnNumber += 1;
+      this.cycleNumber += 1;
       this.startPlanningTimer();
     }, this.timing.resolutionMs);
   }
@@ -581,7 +581,7 @@ export class GameRoom {
     return {
       roomCode: this.roomCode,
       phase: this.phase,
-      turnNumber: this.turnNumber,
+      cycleNumber: this.cycleNumber,
       phaseTimeRemaining: remainingSeconds,
       gridWidth: this.gridWidth,
       gridHeight: this.gridHeight,

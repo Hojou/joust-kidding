@@ -689,42 +689,7 @@ export class CharacterMesh {
     });
   }
 
-  // Smooth knockback slide for Sumo Push displacement
-  public animatePushSlide(to: Position, duration = 200): Promise<void> {
-    const token = ++this.animToken;
-    return new Promise((resolve) => {
-      const startX = this.group.position.x;
-      const startZ = this.group.position.z;
-      const startTime = performance.now();
-
-      const animate = (time: number) => {
-        if (token !== this.animToken) {
-          resolve();
-          return;
-        }
-        const elapsed = time - startTime;
-        const t = Math.min(1, elapsed / duration);
-        const eased = 1 - (1 - t) * (1 - t);
-
-        this.group.position.x = startX + (to.x - startX) * eased;
-        this.group.position.z = startZ + (to.y - startZ) * eased;
-        this.group.position.y = 0;
-        this.modelGroup.rotation.x = -0.22 * (1 - t);
-
-        if (t < 1) {
-          requestAnimationFrame(animate);
-        } else {
-          this.group.position.set(to.x, 0, to.y);
-          this.combatant.position = to;
-          this.resetIdlePose();
-          resolve();
-        }
-      };
-      requestAnimationFrame(animate);
-    });
-  }
-
-  // Continuous wind-up hold for strikes that will be disrupted mid-swing
+  // Continuous wind-up hold for strikes that will be countered mid-swing
   public animateWindUpHold(actionId: string, durationMs = 500): void {
     const token = ++this.animToken;
     const isFast = actionId === 'strike_fast';

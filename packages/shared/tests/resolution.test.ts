@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveTurn } from '../src/engine/resolution.js';
+import { resolveCombatCycle } from '../src/engine/resolution.js';
 import { ActionChoice, Combatant, QueuedAction } from '../src/types.js';
 
 describe('Resolution Pipeline', () => {
@@ -11,7 +11,7 @@ describe('Resolution Pipeline', () => {
     facing: 'E',
     health: 100,
     maxHealth: 100,
-    pushPower: 2,
+    weight: 2,
     isAlive: true,
     stagger: 0,
   };
@@ -24,7 +24,7 @@ describe('Resolution Pipeline', () => {
     facing: 'W',
     health: 100,
     maxHealth: 100,
-    pushPower: 2,
+    weight: 2,
     isAlive: true,
     stagger: 0,
   };
@@ -40,7 +40,7 @@ describe('Resolution Pipeline', () => {
       p2: { combatantId: 'p2', actionId: 'hold' },
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     expect(result.updatedCombatants.p2?.health).toBe(65);
     expect(result.events.some((e) => e.type === 'strike_hit')).toBe(true);
@@ -56,15 +56,15 @@ describe('Resolution Pipeline', () => {
       p2: { combatantId: 'p2', actionId: 'step', direction: 'E' }, // steps away to (5, 3) at 0.35s
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     // B took 0 damage and dodged to (5, 3)
     expect(result.updatedCombatants.p2?.health).toBe(100);
     expect(result.updatedCombatants.p2?.position).toEqual({ x: 5, y: 3 });
-    expect(result.events.some((e) => e.type === 'strike_miss')).toBe(true);
+    expect(result.events.some((e) => e.type === 'strike_whiff')).toBe(true);
   });
 
-  it('disrupts a slower heavy strike when hit by a faster strike', () => {
+  it('Counters a slower Heavy Strike when hit by a faster strike', () => {
     // Combatants adjacent: A at (3, 3), B at (4, 3)
     const combatants = {
       p1: { ...warriorA, position: { x: 3, y: 3 } },
@@ -75,12 +75,12 @@ describe('Resolution Pipeline', () => {
       p2: { combatantId: 'p2', actionId: 'strike_heavy', direction: 'W' }, // 0.50s, 35 dmg
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     // p1 lands first and interrupts p2
     expect(result.updatedCombatants.p2?.health).toBe(85); // 100 - 15
     expect(result.updatedCombatants.p1?.health).toBe(100); // 0 damage received
-    expect(result.events.some((e) => e.type === 'strike_disrupted')).toBe(true);
+    expect(result.events.some((e) => e.type === 'strike_countered')).toBe(true);
     expect(result.updatedCombatants.p2?.stagger).toBeGreaterThan(0);
   });
 
@@ -95,7 +95,7 @@ describe('Resolution Pipeline', () => {
       p2: { combatantId: 'p2', actionId: 'block', direction: 'W' }, // guarding West towards p1
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     // B took 0 damage; A's blocked strike Staggers A
     expect(result.updatedCombatants.p2?.health).toBe(100);
@@ -113,7 +113,7 @@ describe('Resolution Pipeline', () => {
       p2: { combatantId: 'p2', actionId: 'block', direction: 'W' },
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     expect(result.updatedCombatants.p2?.health).toBe(100);
     const guardIndex = result.events.findIndex((e) => e.type === 'block_guard');
@@ -133,7 +133,7 @@ describe('Resolution Pipeline', () => {
       p2: { combatantId: 'p2', actionId: 'block', direction: 'W' },
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     expect(result.events.some((e) => e.type === 'strike_blocked')).toBe(true);
     expect(result.updatedCombatants.p2?.stagger).toBe(0);
@@ -150,7 +150,7 @@ describe('Resolution Pipeline', () => {
       p2: { combatantId: 'p2', actionId: 'block', direction: 'N' }, // guarding North
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     // Flank attack penetrates guard!
     expect(result.updatedCombatants.p2?.health).toBe(85);
@@ -168,7 +168,7 @@ describe('Resolution Pipeline', () => {
       p2: { combatantId: 'p2', actionId: 'block', direction: 'W' }, // blocks empty air
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     expect(result.events.some((e) => e.type === 'block_whiff')).toBe(true);
     expect(result.updatedCombatants.p2?.stagger).toBeGreaterThan(0);
@@ -184,7 +184,7 @@ describe('Resolution Pipeline', () => {
       p2: { combatantId: 'p2', actionId: 'strike_fast', direction: 'W' },
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     expect(result.updatedCombatants.p1?.health).toBe(100);
     expect(result.updatedCombatants.p2?.health).toBe(100);
@@ -203,7 +203,7 @@ describe('Resolution Pipeline', () => {
       p2: { actionId: 'block' },
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     // p2's block reads facing 'W', successfully blocking p1's frontal strike
     expect(result.updatedCombatants.p2?.health).toBe(100);
@@ -223,7 +223,7 @@ describe('Resolution Pipeline', () => {
       p2: { actionId: 'hold' },
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     // p1's attack reads facing 'E', striking (4, 3) where p2 is standing
     expect(result.updatedCombatants.p2?.health).toBe(85);
@@ -236,7 +236,7 @@ describe('Resolution Pipeline', () => {
       p1: { combatantId: 'p1', actionId: 'step', direction: 'N' },
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     expect(result.updatedCombatants.p1?.position).toEqual({ x: 2, y: 2 });
     expect(result.winnerId).toBeUndefined();
@@ -249,10 +249,10 @@ describe('Resolution Pipeline', () => {
       p1: { combatantId: 'p1', actionId: 'strike_fast', direction: 'E' },
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     expect(result.updatedCombatants.p1?.stagger).toBeGreaterThan(0);
-    expect(result.events.some((e) => e.type === 'strike_miss')).toBe(true);
+    expect(result.events.some((e) => e.type === 'strike_whiff')).toBe(true);
   });
 
   it('guarantees Fast Strike hits a stationary Training Dummy, dealing 15 damage', () => {
@@ -264,7 +264,7 @@ describe('Resolution Pipeline', () => {
       facing: 'W',
       health: 100,
       maxHealth: 100,
-      pushPower: 2,
+      weight: 2,
       isAlive: true,
       stagger: 0,
       isDummy: true,
@@ -277,7 +277,7 @@ describe('Resolution Pipeline', () => {
       dummy_1: { combatantId: 'dummy_1', actionId: 'hold' },
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     expect(result.updatedCombatants.dummy_1?.health).toBe(85);
     expect(result.updatedCombatants.p1?.stagger).toBe(0);
@@ -297,7 +297,7 @@ describe('Resolution Pipeline', () => {
       facing: 'E',
       health: 100,
       maxHealth: 100,
-      pushPower: 2,
+      weight: 2,
       isAlive: true,
       stagger: 0,
     };
@@ -312,7 +312,7 @@ describe('Resolution Pipeline', () => {
       p3: { combatantId: 'p3', actionId: 'step', direction: 'E' }, // 0.35s
     };
 
-    const result = resolveTurn(1, combatants, actions, 7, 7);
+    const result = resolveCombatCycle(1, combatants, actions, 7, 7);
 
     // Verify chronological order: block (0.10s) <= step (0.35s) <= strike_blocked (0.50s)
     const timestamps = result.events.map((e) => e.speedTimestamp ?? 0);
@@ -323,7 +323,7 @@ describe('Resolution Pipeline', () => {
       p1: { combatantId: 'p1', actionId: 'strike_fast', direction: 'E' },
       p2: { combatantId: 'p2', actionId: 'strike_heavy', direction: 'W' },
     };
-    const result = resolveTurn(
+    const result = resolveCombatCycle(
       1,
       {
         p1: { ...warriorA, position: { x: 3, y: 3 }, facing: 'E' },
@@ -345,7 +345,7 @@ describe('Resolution Pipeline', () => {
 
     const hit = result.events.find((e) => e.type === 'strike_hit');
     expect(hit).toMatchObject({ actionId: 'strike_fast', direction: 'E', targetHealthAfter: 85 });
-    const disrupted = result.events.find((e) => e.type === 'strike_disrupted');
-    expect(disrupted).toMatchObject({ actorId: 'p2', actionId: 'strike_heavy', direction: 'W' });
+    const countered = result.events.find((e) => e.type === 'strike_countered');
+    expect(countered).toMatchObject({ actorId: 'p2', actionId: 'strike_heavy', direction: 'W' });
   });
 });

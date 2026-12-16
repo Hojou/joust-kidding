@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { resolveTurn } from '../src/engine/resolution.js';
+import { resolveCombatCycle } from '../src/engine/resolution.js';
 import {
+  CombatCycleResult,
   Combatant,
   Direction,
   Position,
   QueuedAction,
   ResolutionEventType,
-  RoundResolutionResult,
 } from '../src/types.js';
 
-// Movement resolution rules from ADR 0007: Weight (still `pushPower` in code, see #34)
+// Movement resolution rules from ADR 0007: Weight
 // only settles contests for an empty tile, nobody is pushed off a tile they stand on,
 // and Steps land in Speed order (a Staggered Step arrives late).
 
@@ -22,7 +22,7 @@ function warrior(id: string, position: Position, weight = 2): Combatant {
     facing: 'E',
     health: 100,
     maxHealth: 100,
-    pushPower: weight,
+    weight,
     isAlive: true,
     stagger: 0,
   };
@@ -41,15 +41,15 @@ function staggered(combatant: Combatant, stagger: number): Combatant {
 }
 
 /** When each actor's event of this type happened, as `actor@speed`, sorted. */
-function timings(result: RoundResolutionResult, type: ResolutionEventType): string[] {
+function timings(result: CombatCycleResult, type: ResolutionEventType): string[] {
   return result.events
     .filter((e) => e.type === type)
     .map((e) => `${e.actorId}@${e.speedTimestamp}`)
     .sort();
 }
 
-function resolve(combatants: Combatant[], actions: QueuedAction[]): RoundResolutionResult {
-  return resolveTurn(
+function resolve(combatants: Combatant[], actions: QueuedAction[]): CombatCycleResult {
+  return resolveCombatCycle(
     1,
     Object.fromEntries(combatants.map((c) => [c.id, c])),
     Object.fromEntries(actions.map((a) => [a.combatantId, a])),
@@ -58,19 +58,19 @@ function resolve(combatants: Combatant[], actions: QueuedAction[]): RoundResolut
   );
 }
 
-function positionOf(result: RoundResolutionResult, id: string): Position | undefined {
+function positionOf(result: CombatCycleResult, id: string): Position | undefined {
   return result.updatedCombatants[id]?.position;
 }
 
 /** Each bounce as `actor->combatant it bounced off`, sorted. */
-function bounces(result: RoundResolutionResult): string[] {
+function bounces(result: CombatCycleResult): string[] {
   return result.events
     .filter((e) => e.type === 'step_bounce')
     .map((e) => `${e.actorId}->${e.targetId ?? 'nobody'}`)
     .sort();
 }
 
-function movers(result: RoundResolutionResult): string[] {
+function movers(result: CombatCycleResult): string[] {
   return result.events
     .filter((e) => e.type === 'step_move')
     .map((e) => e.actorId)
@@ -255,6 +255,6 @@ describe('Movement resolution (ADR 0007)', () => {
     );
 
     expect(result.updatedCombatants.b?.health).toBe(100);
-    expect(result.events.map((e) => e.type)).toContain('strike_miss');
+    expect(result.events.map((e) => e.type)).toContain('strike_whiff');
   });
 });
