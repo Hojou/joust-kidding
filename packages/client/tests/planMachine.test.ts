@@ -319,6 +319,15 @@ describe('PlanMachine without a Plan to make', () => {
     expect(run(hudDirection('E'))).toEqual([]);
   });
 
+  it('sends nothing between a restart and the first Combat Cycle, then repeats held keys', () => {
+    const { run } = setup();
+    run(roundStops);
+
+    // Sent now, this would name a Combat Cycle of the old Round.
+    expect(run(key(dir('E')))).toEqual([]);
+    expect(run(cycle(1))).toEqual([lockIn('step', 'E')]);
+  });
+
   it('drops the next Plan when the Round is over', () => {
     const { run } = setup();
     run(countdownEnds, hudAction('block'), roundStops);

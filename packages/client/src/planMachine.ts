@@ -52,12 +52,10 @@ export type PlanIntent =
   | { kind: 'aim'; tile: Position }
   /** A Combat Cycle started, and `self` stands where its outcome leaves it. */
   | { kind: 'cycle_start'; cycleNumber: number }
-  /** No Combat Cycle is running: the Round is over, or hasn't started. */
+  /** No Combat Cycle is running: the Round is over, hasn't started, or is being restarted. */
   | { kind: 'round_stopped' }
   /** The local countdown ran out: the Locked Moment begins. */
-  | { kind: 'countdown_ended' }
-  /** The player restarted the Round. */
-  | { kind: 'reset' };
+  | { kind: 'countdown_ended' };
 
 /** The status badge under the HUD. */
 export type PlanStatus =
@@ -176,13 +174,12 @@ export class PlanMachine {
         return this.startCycle(intent.cycleNumber);
       case 'round_stopped':
         this.cycleNumber = null;
-        this.clearPlans();
+        this.countdownEnded = false;
+        this.input.resetAll();
+        this.forgetSent();
         return [];
       case 'countdown_ended':
         if (this.cycleNumber !== null) this.countdownEnded = true;
-        return [];
-      case 'reset':
-        this.clearPlans();
         return [];
     }
   }
@@ -204,12 +201,6 @@ export class PlanMachine {
     this.forgetSent();
     const { flushed } = this.input.beginPlanningPhase();
     return flushed && this.mode === 'planning' ? this.sendPlan() : [];
-  }
-
-  private clearPlans(): void {
-    this.input.resetAll();
-    this.countdownEnded = false;
-    this.forgetSent();
   }
 
   /** Sends the current selection if it is legal; an illegal one leaves the previous Plan. */

@@ -239,7 +239,7 @@ export class GameRoom {
 
     const hasHumans = Object.values(this.combatants).some((c) => !c.isBot);
     if (!hasHumans && this.phase !== 'waiting') {
-      this.stopBeat();
+      this.stopCycles();
       this.phase = 'waiting';
       this.combatants = {};
       this.dummyRequesters.clear();
@@ -313,7 +313,7 @@ export class GameRoom {
   }
 
   public startRound() {
-    this.stopBeat();
+    this.stopCycles();
     this.phase = 'planning';
     this.cycleNumber = 1;
     this.winnerId = undefined;
@@ -360,10 +360,10 @@ export class GameRoom {
   }
 
   /**
-   * Starts a Combat Cycle on the beat at `beatAt`. The timer that got us here fires a little
-   * off the beat; counting from the beat itself keeps those delays from adding up.
+   * Starts a Combat Cycle that was due at `dueAt`. The timer that got us here fires a little
+   * off; counting from when it was due keeps those delays from adding up.
    */
-  private startCycle(beatAt: number, outcome?: CombatCycleResult) {
+  private startCycle(dueAt: number, outcome?: CombatCycleResult) {
     this.queuedActions = {};
     this.lockedInPlayers.clear();
     for (const combatant of Object.values(this.combatants)) {
@@ -372,11 +372,11 @@ export class GameRoom {
       }
     }
 
-    // After a stall of whole Combat Cycles (e.g. the machine slept), skip the missed beats
+    // After a stall of whole Combat Cycles (e.g. the machine slept), skip the missed ones
     // instead of resolving them in a burst nobody can plan for.
     const now = performance.now();
-    const missedBeats = Math.max(0, Math.floor((now - beatAt) / COMBAT_CYCLE_MS));
-    this.resolveAt = beatAt + (missedBeats + 1) * COMBAT_CYCLE_MS;
+    const missedCycles = Math.max(0, Math.floor((now - dueAt) / COMBAT_CYCLE_MS));
+    this.resolveAt = dueAt + (missedCycles + 1) * COMBAT_CYCLE_MS;
     this.resolveTimeout = setTimeout(() => this.resolveCycle(), this.resolveAt - now);
 
     for (const [playerId, socket] of this.playerSockets) {
@@ -396,7 +396,7 @@ export class GameRoom {
   }
 
   private resolveCycle() {
-    // Deterministic; anyone without a Lock-In Holds
+    // Deterministic; anyone without a Plan Holds
     const outcome = resolveCombatCycle(
       this.cycleNumber,
       this.combatants,
@@ -425,7 +425,7 @@ export class GameRoom {
       : alive.length === 0;
   }
 
-  private stopBeat() {
+  private stopCycles() {
     if (this.resolveTimeout) {
       clearTimeout(this.resolveTimeout);
       this.resolveTimeout = null;

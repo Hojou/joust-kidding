@@ -43,6 +43,14 @@ function duel(room = new GameRoom('duel')) {
   return { room, sockA, sockB, alice, bob };
 }
 
+/** Makes the clock read `offset.ms` more than the timers have run, as when a timer fires late. */
+function skewClock(): { ms: number } {
+  const fakeNow = performance.now.bind(performance);
+  const offset = { ms: 0 };
+  vi.spyOn(performance, 'now').mockImplementation(() => fakeNow() + offset.ms);
+  return offset;
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
 });
@@ -85,9 +93,7 @@ describe('GameRoom fixed beat', () => {
   });
 
   it('stays on the beat over many Combat Cycles although every one is handled late', () => {
-    const fakeNow = performance.now.bind(performance);
-    let lateMs = 0;
-    vi.spyOn(performance, 'now').mockImplementation(() => fakeNow() + lateMs);
+    const clock = skewClock();
 
     const startedAt: number[] = [];
     const room = new GameRoom('late');
@@ -95,7 +101,7 @@ describe('GameRoom fixed beat', () => {
       new MockTransport((msg) => {
         if (msg.type !== 'cycle_start') return;
         startedAt.push(performance.now());
-        lateMs += 7;
+        clock.ms += 7;
       }),
       'Alice'
     );
@@ -107,24 +113,20 @@ describe('GameRoom fixed beat', () => {
     expect(Math.max(...offBeatMs)).toBeLessThanOrEqual(7);
   });
 
-  it('resolves a beat once when its timer fires early', () => {
-    const fakeNow = performance.now.bind(performance);
-    let earlyMs = 0;
-    vi.spyOn(performance, 'now').mockImplementation(() => fakeNow() - earlyMs);
+  it('resolves a Combat Cycle once when its timer fires early', () => {
+    const clock = skewClock();
     const { room } = duel();
 
-    earlyMs = 0.5;
+    clock.ms = -0.5;
     vi.advanceTimersByTime(COMBAT_CYCLE_MS + 100);
     expect(room.cycleNumber).toBe(2);
   });
 
-  it('skips missed beats after a long stall instead of resolving them in a burst', () => {
-    const fakeNow = performance.now.bind(performance);
-    let stalledMs = 0;
-    vi.spyOn(performance, 'now').mockImplementation(() => fakeNow() + stalledMs);
+  it('skips missed Combat Cycles after a long stall instead of resolving them in a burst', () => {
+    const clock = skewClock();
     const { room, sockA } = duel();
 
-    stalledMs = 10 * COMBAT_CYCLE_MS + 500;
+    clock.ms = 10 * COMBAT_CYCLE_MS + 500;
     vi.advanceTimersByTime(COMBAT_CYCLE_MS);
     expect(room.cycleNumber).toBe(2);
     expect(sockA.cycleStarts.at(-1)?.countdownMs).toBe(1500 - 60);
@@ -135,7 +137,7 @@ describe('GameRoom fixed beat', () => {
     expect(room.cycleNumber).toBe(3);
   });
 
-  it('starts the beat over when the Round restarts', () => {
+  it('starts counting again when the Round restarts', () => {
     const { room } = duel();
     vi.advanceTimersByTime(1500);
     room.startRound();

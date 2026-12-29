@@ -1,4 +1,4 @@
-/** One Combat Cycle: 4 beats of the 120 BPM Soundtrack. The server resolves on this beat (ADR 0010). */
+/** One Combat Cycle: 4 beats of the 120 BPM Soundtrack. The server resolves once in each (ADR 0010). */
 export const COMBAT_CYCLE_MS = 2000;
 
 /** How long before the server resolves a Plan should arrive, to absorb network jitter (ADR 0010). */

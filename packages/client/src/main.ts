@@ -81,7 +81,7 @@ class GameApp {
         this.network.send({ type: 'add_bot', isDummy: isDummy ?? false });
       },
       onRestart: () => {
-        this.applyPlan({ kind: 'reset' });
+        this.applyPlan({ kind: 'round_stopped' });
         this.network.send({ type: 'start_round' });
       },
     });
@@ -153,6 +153,7 @@ class GameApp {
         this.combatants.sync(msg.state.combatants);
         if (msg.state.phase !== 'planning') this.plan.handle({ kind: 'round_stopped' });
         this.syncCombatants();
+        this.renderPlan();
         this.showPhase();
         break;
       }
@@ -262,14 +263,12 @@ class GameApp {
     }
 
     this.hud.updateCombatants(combatants, this.myPlayerId);
-    this.renderPlan();
   }
 
   /** Starts playing an outcome underneath the Planning Phase (ADR 0010). */
   private playOutcome(outcome: CombatCycleResult) {
     this.combatants.startOutcome(outcome.updatedCombatants);
     this.mapRenderer.clearAllHighlights();
-    if (this.myPlayerId) this.characters.get(this.myPlayerId)?.hidePlanningTelegraph();
 
     const entries: TimelineEntry[] = [];
     const at = (triggerAtMs: number, run: () => void) => {
@@ -293,7 +292,10 @@ class GameApp {
     this.timeline = { startTime: performance.now(), entries, endAtMs };
   }
 
-  /** Ends any outcome still playing and shows the actual state. */
+  /**
+   * Ends any outcome still playing and shows the actual state, with nobody in a planning
+   * stance. The caller draws the Plan, since the old one may no longer apply.
+   */
   private settleOutcome() {
     this.timeline = null;
     this.combatants.settle();
@@ -506,7 +508,10 @@ class GameApp {
       }
     }
 
-    if (elapsed >= timeline.endAtMs) this.settleOutcome();
+    if (elapsed >= timeline.endAtMs) {
+      this.settleOutcome();
+      this.renderPlan();
+    }
   }
 
   private animate() {

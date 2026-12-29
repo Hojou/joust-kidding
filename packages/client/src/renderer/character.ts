@@ -416,10 +416,6 @@ export class CharacterMesh {
     this.telegraphMesh.visible = false;
   }
 
-  public hidePlanningTelegraph() {
-    this.telegraphMesh.visible = false;
-  }
-
   public cancelAnimations() {
     this.animToken++;
   }
