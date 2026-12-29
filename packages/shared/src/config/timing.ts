@@ -1,22 +1,13 @@
-import { TimingConfig, TimingPreset } from '../types.js';
+/** One Combat Cycle: 4 beats of the 120 BPM Soundtrack. The server resolves once in each (ADR 0010). */
+export const COMBAT_CYCLE_MS = 2000;
 
-export const TIMING_PRESETS: Record<TimingPreset, TimingConfig> = {
-  normal: {
-    preset: 'normal',
-    minPlanningMs: 1000,
-    maxPlanningMs: 2500,
-    earlySettleMs: 350,
-    resolutionMs: 1300,
-    jitterMarginMs: 60,
-    maxLagGraceMs: 350,
-  },
-  blitz: {
-    preset: 'blitz',
-    minPlanningMs: 750,
-    maxPlanningMs: 1200,
-    earlySettleMs: 250,
-    resolutionMs: 1100,
-    jitterMarginMs: 60,
-    maxLagGraceMs: 350,
-  },
-};
+/** How long before the server resolves a Plan should arrive, to absorb network jitter (ADR 0010). */
+export const SAFETY_MARGIN_MS = 60;
+
+/**
+ * A player's countdown, from when the message that starts it reaches them. That message
+ * and their last Plan each take half an RTT, so the whole RTT comes off.
+ */
+export function planningCountdownMs(msUntilResolve: number, rttMs: number): number {
+  return Math.max(0, Math.round(msUntilResolve - rttMs - SAFETY_MARGIN_MS));
+}

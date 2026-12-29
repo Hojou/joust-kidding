@@ -119,8 +119,7 @@ export class MapRenderer {
     targetY: number,
     actionId: string,
     dir: string,
-    windUpTime = 0.15,
-    isQueued = false
+    windUpTime = 0.15
   ) {
     const ctx = this.telegraphCtx;
     ctx.clearRect(0, 0, 256, 256);
@@ -229,7 +228,7 @@ export class MapRenderer {
 
     ctx.font = 'bold 15px system-ui, sans-serif';
     ctx.fillStyle = '#f8fafc';
-    const subtitle = isQueued ? `[${dir}] • QUEUED NEXT` : `[${dir}] • WIND-UP: ${windUpTime.toFixed(2)}s`;
+    const subtitle = `[${dir}] • WIND-UP: ${windUpTime.toFixed(2)}s`;
     ctx.fillText(subtitle, w / 2, h / 2 + 50);
 
     ctx.restore();

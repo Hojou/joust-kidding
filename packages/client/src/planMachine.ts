@@ -10,12 +10,10 @@ import {
   MapSize,
   normalizeAction,
   NormalizedAction,
-  PhaseType,
   Position,
   toQueuedAction,
 } from '@game/shared';
 import {
-  choiceFromSelection,
   formatActionSummary,
   getInputMode,
   HeldKey,
@@ -26,14 +24,14 @@ import {
 
 /** What the Plan Machine reads from the rest of the client each time it needs it. */
 export interface PlanWorld {
-  /** The local player's combatant as the server last sent it; `undefined` before we know which it is. */
+  /**
+   * The local player's combatant as the server last sent it, so where the outcome leaves it
+   * even while that still plays; `undefined` before we know which it is.
+   */
   self: Combatant | undefined;
   mapSize: MapSize;
-  /**
-   * Whether the previous Combat Cycle's outcome has finished playing, so `self` stands where
-   * the next Plan starts. Until then, a Plan set during the Resolution Phase isn't previewed.
-   */
-  outcomeShown: boolean;
+  /** Whether the screen has shown the local player's defeat, so the HUD may say so. */
+  defeatShown: boolean;
 }
 
 /**
@@ -52,14 +50,12 @@ export type PlanIntent =
   | { kind: 'cancel' }
   /** Point at a Map tile: picks the direction toward it. */
   | { kind: 'aim'; tile: Position }
-  /** The server started a phase (`phase_change`). */
-  | { kind: 'phase'; phase: PhaseType }
-  /** A `state_sync` reported the current phase; nothing new starts. */
-  | { kind: 'state_sync'; phase: PhaseType }
+  /** A Combat Cycle started, and `self` stands where its outcome leaves it. */
+  | { kind: 'cycle_start'; cycleNumber: number }
+  /** No Combat Cycle is running: the Round is over, hasn't started, or is being restarted. */
+  | { kind: 'round_stopped' }
   /** The local countdown ran out: the Locked Moment begins. */
-  | { kind: 'countdown_ended' }
-  /** The player restarted the Round. */
-  | { kind: 'reset' };
+  | { kind: 'countdown_ended' };
 
 /** The status badge under the HUD. */
 export type PlanStatus =
@@ -78,8 +74,6 @@ export interface PlanTelegraph {
   target: Position;
   /** The Action's wind-up time, in seconds. */
   windUp: number;
-  /** A preview of the next Combat Cycle's Plan, drawn on the Map only. */
-  next: boolean;
 }
 
 export interface PlanView {
@@ -107,7 +101,8 @@ export interface PlanUpdate {
  */
 export class PlanMachine {
   private readonly input = new PlanningInputState();
-  private phase: PhaseType = 'waiting';
+  /** The Combat Cycle being planned; `null` when none is running. */
+  private cycleNumber: number | null = null;
   private countdownEnded = false;
   /** The summary of the Plan last sent this Combat Cycle, if any. */
   private sent: string | null = null;
@@ -116,13 +111,13 @@ export class PlanMachine {
 
   constructor(private readonly world: () => PlanWorld) {}
 
-  /** Whether the local countdown has run out (the Locked Moment, or the Resolution Phase). */
+  /** Whether the local countdown has run out (the Locked Moment). */
   public get isLocked(): boolean {
     return this.countdownEnded;
   }
 
   public get mode(): InputMode {
-    return getInputMode(this.phase, this.countdownEnded, this.world().self?.isAlive ?? false);
+    return getInputMode(this.cycleNumber !== null, this.countdownEnded, this.world().self?.isAlive ?? false);
   }
 
   /** The direction input currently edits, so polled devices can tell when it changes. */
@@ -143,7 +138,7 @@ export class PlanMachine {
           mode,
           action: 'step',
           direction: undefined,
-          status: this.world().self?.isAlive === false ? note('DEFEATED') : note(),
+          status: this.world().defeatShown ? note('DEFEATED') : note(),
           telegraph: null,
         };
       case 'planning':
@@ -175,19 +170,16 @@ export class PlanMachine {
       }
       case 'cancel':
         return this.cancel();
-      case 'phase':
-        return this.startPhase(intent.phase);
-      case 'state_sync':
-        this.phase = intent.phase;
-        if (intent.phase === 'waiting' || intent.phase === 'round_over') this.input.clearBuffer();
+      case 'cycle_start':
+        return this.startCycle(intent.cycleNumber);
+      case 'round_stopped':
+        this.cycleNumber = null;
+        this.countdownEnded = false;
+        this.input.resetAll();
+        this.forgetSent();
         return [];
       case 'countdown_ended':
-        if (this.phase === 'planning') this.countdownEnded = true;
-        return [];
-      case 'reset':
-        this.input.resetAll();
-        this.countdownEnded = false;
-        this.forgetSent();
+        if (this.cycleNumber !== null) this.countdownEnded = true;
         return [];
     }
   }
@@ -198,44 +190,37 @@ export class PlanMachine {
 
   private cancel(): ClientMessage[] {
     const result = this.input.cancel(this.mode);
-    if (result.kind !== 'cancelled_planning') return [];
+    if (result.kind !== 'cancelled_planning' || this.cycleNumber === null) return [];
     this.forgetSent();
-    return [{ type: 'cancel_action' }];
+    return [{ type: 'cancel_action', cycleNumber: this.cycleNumber }];
   }
 
-  private startPhase(phase: PhaseType): ClientMessage[] {
-    this.phase = phase;
-    switch (phase) {
-      case 'planning': {
-        this.countdownEnded = false;
-        this.forgetSent();
-        const { flushed } = this.input.beginPlanningPhase();
-        return flushed && this.mode === 'planning' ? this.sendPlan() : [];
-      }
-      case 'resolution':
-        this.countdownEnded = true;
-        return [];
-      case 'waiting':
-      case 'round_over':
-        this.countdownEnded = false;
-        this.input.resetAll();
-        this.forgetSent();
-        return [];
-    }
+  private startCycle(cycleNumber: number): ClientMessage[] {
+    this.cycleNumber = cycleNumber;
+    this.countdownEnded = false;
+    this.forgetSent();
+    const { flushed } = this.input.beginPlanningPhase();
+    return flushed && this.mode === 'planning' ? this.sendPlan() : [];
   }
 
   /** Sends the current selection if it is legal; an illegal one leaves the previous Plan. */
   private sendPlan(): ClientMessage[] {
     const { self } = this.world();
     const planned = this.normalize(this.input.currentChoice);
-    if (!self || !planned) return [];
+    if (!self || !planned || this.cycleNumber === null) return [];
     if (!planned.accepted) {
       this.rejected = this.selectionSummary();
       return [];
     }
     this.rejected = null;
     this.sent = summarize(planned.action);
-    return [{ type: 'lock_in', action: toQueuedAction(self.id, planned.action) }];
+    return [
+      {
+        type: 'lock_in',
+        cycleNumber: this.cycleNumber,
+        action: toQueuedAction(self.id, planned.action),
+      },
+    ];
   }
 
   private forgetSent(): void {
@@ -252,7 +237,7 @@ export class PlanMachine {
       action,
       direction: shown?.direction ?? direction,
       status: this.planningStatus(),
-      telegraph: shown ? this.telegraphOf(shown, false) : null,
+      telegraph: shown ? this.telegraphOf(shown) : null,
     };
   }
 
@@ -264,50 +249,25 @@ export class PlanMachine {
     return this.sent === null ? note() : { kind: 'set', summary: this.sent };
   }
 
-  /** After the countdown: what the next Combat Cycle's Plan will be. */
+  /**
+   * The Locked Moment: what the next Combat Cycle's Plan will be. It starts from wherever the
+   * coming outcome leaves the combatant, so it shows as chosen, unchecked, while the Plan on
+   * its way stays on the Map.
+   */
   private nextPlanView(): PlanView {
-    // During the Locked Moment the Plan on its way stays on the Map.
-    const onItsWay = this.phase === 'planning' ? this.planningView().telegraph : null;
     const next = this.input.nextInput;
-    if (!next) {
-      return {
-        mode: 'buffering',
-        action: 'step',
-        direction: undefined,
-        status: note(this.phase === 'resolution' ? 'RESOLVING — QUEUE NEXT' : 'LOCKED — QUEUE NEXT'),
-        telegraph: onItsWay,
-      };
-    }
-
-    const raw: PlanView = {
-      mode: 'buffering',
-      action: next.action,
-      direction: next.direction,
-      status: { kind: 'next', summary: formatActionSummary(next.action, next.direction) },
-      telegraph: onItsWay,
-    };
-    // The next Plan starts where the outcome leaves the combatant; preview it only once shown.
-    if (this.phase !== 'resolution' || !this.world().outcomeShown) return raw;
-
-    const planned = this.normalize(choiceFromSelection(next.action, next.direction));
-    if (!planned) return raw;
-    if (!planned.accepted) {
-      return {
-        ...raw,
-        status: note(`CANNOT ${formatActionSummary(next.action, next.direction)}`),
-        telegraph: null,
-      };
-    }
-    const hold = isHold(planned.action);
     return {
-      ...raw,
-      direction: hold ? next.direction : planned.action.direction,
-      status: { kind: 'next', summary: summarize(planned.action) },
-      telegraph: hold ? null : this.telegraphOf(planned.action, true),
+      mode: 'buffering',
+      action: next?.action ?? 'step',
+      direction: next?.direction,
+      status: next
+        ? { kind: 'next', summary: formatActionSummary(next.action, next.direction) }
+        : note('LOCKED — QUEUE NEXT'),
+      telegraph: this.planningView().telegraph,
     };
   }
 
-  private telegraphOf(action: AcceptedAction, next: boolean): PlanTelegraph | null {
+  private telegraphOf(action: AcceptedAction): PlanTelegraph | null {
     const self = this.world().self;
     const def = ACTIONS[action.actionId];
     if (!self || !def) return null;
@@ -317,7 +277,6 @@ export class PlanMachine {
       from: { ...self.position },
       target: { ...action.target },
       windUp: def.windUpTime,
-      next,
     };
   }
 

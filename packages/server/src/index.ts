@@ -66,16 +66,13 @@ wss.on('connection', (ws: WebSocket) => {
           break;
         case 'lock_in':
           if (myPlayerId) {
-            defaultRoom.handleLockIn(myPlayerId, msg.action);
+            defaultRoom.handleLockIn(myPlayerId, msg.cycleNumber, msg.action);
           }
           break;
         case 'cancel_action':
           if (myPlayerId) {
-            defaultRoom.handleCancel(myPlayerId);
+            defaultRoom.handleCancel(myPlayerId, msg.cycleNumber);
           }
-          break;
-        case 'set_timing_preset':
-          defaultRoom.setTimingPreset(msg.preset);
           break;
         case 'ping':
           if (ws.readyState === WebSocket.OPEN) {

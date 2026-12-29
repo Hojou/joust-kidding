@@ -28,18 +28,6 @@ export interface MapSize {
   height: number;
 }
 
-export type TimingPreset = 'normal' | 'blitz';
-
-export interface TimingConfig {
-  preset: TimingPreset;
-  minPlanningMs: number;
-  maxPlanningMs: number;
-  earlySettleMs: number;
-  resolutionMs: number;
-  jitterMarginMs: number;
-  maxLagGraceMs: number;
-}
-
 /**
  * How an Action plays out on the Speed timeline. The engine reads it instead of
  * matching Action ids, so a new strike or Reflex (e.g. Parry) is data only.
@@ -114,14 +102,8 @@ export type QueuedAction =
   | { combatantId: string; actionId: 'hold' }
   | { combatantId: string; actionId: string; direction: Direction };
 
-export type PhaseType = 'waiting' | 'planning' | 'resolution' | 'round_over';
-
-export interface GameConfig {
-  gridWidth: number;
-  gridHeight: number;
-  planningDurationSeconds: number;
-  resolutionDurationSeconds: number;
-}
+/** `planning` runs from the start of the Round's first Combat Cycle until the Round is over (ADR 0010). */
+export type PhaseType = 'waiting' | 'planning' | 'round_over';
 
 // Resolution Events for animations and FX
 export type ResolutionEventType = 
@@ -172,38 +154,40 @@ export interface GameState {
   roomCode: string;
   phase: PhaseType;
   cycleNumber: number;
-  phaseTimeRemaining: number;
   gridWidth: number;
   gridHeight: number;
   combatants: Record<string, Combatant>;
   lockedInPlayers: string[];
   recentEvents: ResolutionEvent[];
-  timingConfig?: TimingConfig;
   winnerId?: string;
 }
 
 // Client -> Server network messages
 export type ClientMessage = 
   | { type: 'join'; playerName: string; classId?: string }
-  | { type: 'lock_in'; action: QueuedAction }
-  | { type: 'cancel_action' }
+  /** `cycleNumber` is the Combat Cycle the Plan is for; the server drops one it has already resolved. */
+  | { type: 'lock_in'; cycleNumber: number; action: QueuedAction }
+  | { type: 'cancel_action'; cycleNumber: number }
   | { type: 'ping'; clientTime: number }
-  | { type: 'set_timing_preset'; preset: TimingPreset }
   | { type: 'add_bot'; isDummy?: boolean }
   | { type: 'start_round' };
 
 // Server -> Client network messages
 export type ServerMessage = 
   | { type: 'state_sync'; state: GameState }
+  /**
+   * A Combat Cycle starts. `countdownMs` is this player's own countdown, from when the
+   * message reaches them. `outcome` is how the previous Combat Cycle turned out; a Round's
+   * first Combat Cycle has none, and neither has the one a player joins in.
+   */
   | {
-      type: 'phase_change';
-      phase: PhaseType;
-      durationSeconds: number;
+      type: 'cycle_start';
       cycleNumber: number;
-      minDurationSeconds?: number;
-      serverTime?: number;
+      countdownMs: number;
+      outcome?: CombatCycleResult;
     }
-  | { type: 'resolution_results'; results: CombatCycleResult }
+  /** The Round ended with this outcome; show it before saying the Round is over. */
+  | { type: 'round_over'; outcome: CombatCycleResult }
   | { type: 'pong'; clientTime: number; serverTime: number; rttMs?: number }
   | { type: 'player_joined'; playerId: string; name: string }
   | { type: 'player_left'; playerId: string }

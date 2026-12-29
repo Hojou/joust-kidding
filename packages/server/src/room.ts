@@ -1,6 +1,8 @@
 import {
   ActionChoice,
+  COMBAT_CYCLE_MS,
   Combatant,
+  CombatCycleResult,
   Direction,
   GameState,
   getNeighbor,
@@ -9,12 +11,10 @@ import {
   normalizeAction,
   NormalizedAction,
   PhaseType,
+  planningCountdownMs,
   QueuedAction,
   resolveCombatCycle,
   ServerMessage,
-  TIMING_PRESETS,
-  TimingConfig,
-  TimingPreset,
   toQueuedAction,
   WARRIOR_CLASS,
 } from '@game/shared';
@@ -50,25 +50,20 @@ export class GameRoom {
   public gridHeight = 7;
   public phase: PhaseType = 'waiting';
   public cycleNumber = 0;
-  public timing: TimingConfig = { ...TIMING_PRESETS.normal };
 
   private combatants: Record<string, Combatant> = {};
   private playerSockets: Map<string, PlayerTransport> = new Map();
   private playerRttMs: Map<string, number> = new Map();
   private queuedActions: Record<string, QueuedAction> = {};
   private lockedInPlayers: Set<string> = new Set();
-  private humanCommitted: Set<string> = new Set();
   /** The Warrior who asked for each Training Dummy, so it stands next to them. */
   private dummyRequesters: Map<string, string> = new Map();
 
-  private planningStartTime = 0;
-  private hardDeadlineAt = 0;
-  private hardDeadlineTimeout: NodeJS.Timeout | null = null;
-  private earlyResolveTimeout: NodeJS.Timeout | null = null;
-  private resolutionTimeout: NodeJS.Timeout | null = null;
+  /** When the current Combat Cycle resolves, on the `performance.now()` clock. */
+  private resolveAt = 0;
+  private resolveTimeout: NodeJS.Timeout | null = null;
 
   private winnerId: string | undefined = undefined;
-  private isResolving = false;
 
   constructor(roomCode: string) {
     this.roomCode = roomCode;
@@ -121,53 +116,10 @@ export class GameRoom {
     const prev = this.playerRttMs.get(playerId);
     const next = prev === undefined ? sample : prev * 0.7 + sample * 0.3;
     this.playerRttMs.set(playerId, next);
-
-    // If a high-RTT measurement arrives during an active planning window, extend hard deadline fairly
-    if (this.phase === 'planning' && !this.isResolving) {
-      const newHardDeadline =
-        this.planningStartTime + this.timing.maxPlanningMs + this.computeRoomGraceMs();
-      if (newHardDeadline > this.hardDeadlineAt) {
-        this.hardDeadlineAt = newHardDeadline;
-        if (this.hardDeadlineTimeout) {
-          clearTimeout(this.hardDeadlineTimeout);
-        }
-        const remaining = Math.max(0, this.hardDeadlineAt - Date.now());
-        this.hardDeadlineTimeout = setTimeout(() => this.executeResolution(), remaining);
-      }
-    }
   }
 
   public getPlayerRtt(playerId: string): number {
     return Math.round(this.playerRttMs.get(playerId) ?? 0);
-  }
-
-  public setTimingPreset(preset: TimingPreset): void {
-    this.timing = { ...TIMING_PRESETS[preset] };
-    this.syncState();
-  }
-
-  private computePlayerGraceMs(playerId: string): number {
-    const rtt = this.playerRttMs.get(playerId) ?? 0;
-    return Math.min(
-      this.timing.maxLagGraceMs,
-      Math.ceil(rtt + this.timing.jitterMarginMs)
-    );
-  }
-
-  private computeRoomGraceMs(): number {
-    let maxAliveHumanRtt = 0;
-    for (const c of Object.values(this.combatants)) {
-      if (!c.isBot && c.isAlive) {
-        const rtt = this.playerRttMs.get(c.id) ?? 0;
-        if (rtt > maxAliveHumanRtt) {
-          maxAliveHumanRtt = rtt;
-        }
-      }
-    }
-    return Math.min(
-      this.timing.maxLagGraceMs,
-      Math.ceil(maxAliveHumanRtt + this.timing.jitterMarginMs)
-    );
   }
 
   public addPlayer(socket: PlayerTransport, playerName: string): string {
@@ -195,12 +147,6 @@ export class GameRoom {
     };
     this.combatants[playerId] = combatant;
 
-    // Give a newly joined player breathing room if a planning phase is already underway
-    if (this.phase === 'planning' && this.earlyResolveTimeout) {
-      clearTimeout(this.earlyResolveTimeout);
-      this.earlyResolveTimeout = null;
-    }
-
     this.broadcast({
       type: 'player_joined',
       playerId,
@@ -208,6 +154,9 @@ export class GameRoom {
     });
 
     this.syncState();
+    if (this.phase === 'planning') {
+      this.sendCycleStart(playerId, socket);
+    }
 
     // Auto-start if at least 1 combatant and waiting (supports solo practice)
     if (Object.keys(this.combatants).length >= 1 && this.phase === 'waiting') {
@@ -284,113 +233,61 @@ export class GameRoom {
     delete this.combatants[playerId];
     delete this.queuedActions[playerId];
     this.lockedInPlayers.delete(playerId);
-    this.humanCommitted.delete(playerId);
 
     this.broadcast({ type: 'player_left', playerId });
     this.syncState();
 
     const hasHumans = Object.values(this.combatants).some((c) => !c.isBot);
     if (!hasHumans && this.phase !== 'waiting') {
-      this.clearAllTimers();
-      this.isResolving = false;
+      this.stopCycles();
       this.phase = 'waiting';
       this.combatants = {};
       this.dummyRequesters.clear();
       this.queuedActions = {};
       this.lockedInPlayers.clear();
-      this.humanCommitted.clear();
       this.syncState();
-      return;
-    }
-
-    if (this.phase === 'planning' && !this.isResolving) {
-      this.maybeScheduleEarlyResolution(Date.now());
     }
   }
 
-  public handleLockIn(playerId: string, action: QueuedAction) {
-    if (this.phase !== 'planning' || this.isResolving) return;
+  /** The newest Plan that arrives before the server resolves counts (ADR 0010). */
+  public handleLockIn(playerId: string, cycleNumber: number, action: QueuedAction) {
+    if (!this.isCurrentCycle(cycleNumber)) return;
 
     const combatant = this.combatants[playerId];
     if (!combatant || !combatant.isAlive || combatant.isBot) return;
 
-    const now = Date.now();
-    const playerDeadline =
-      this.planningStartTime +
-      this.timing.maxPlanningMs +
-      this.computePlayerGraceMs(playerId);
-
-    if (now > playerDeadline) {
-      return; // Late packet past this player's fair deadline
-    }
-
-    if (!this.lockIn(playerId, action)) return;
-    this.humanCommitted.add(playerId);
-
-    this.maybeScheduleEarlyResolution(now);
+    this.lockIn(playerId, action);
   }
 
-  public handleCancel(playerId: string) {
-    if (this.phase !== 'planning' || this.isResolving) return;
+  public handleCancel(playerId: string, cycleNumber: number) {
+    if (!this.isCurrentCycle(cycleNumber)) return;
 
     delete this.queuedActions[playerId];
     this.lockedInPlayers.delete(playerId);
-    this.humanCommitted.delete(playerId);
-
-    if (this.earlyResolveTimeout) {
-      clearTimeout(this.earlyResolveTimeout);
-      this.earlyResolveTimeout = null;
-    }
   }
 
-  private maybeScheduleEarlyResolution(now: number) {
-    const aliveHumans = Object.values(this.combatants).filter(
-      (c) => !c.isBot && c.isAlive
-    );
-    if (aliveHumans.length === 0) return;
-
-    const allHumansCommitted = aliveHumans.every((c) =>
-      this.humanCommitted.has(c.id)
-    );
-    if (!allHumansCommitted) return;
-
-    if (this.earlyResolveTimeout) {
-      clearTimeout(this.earlyResolveTimeout);
-      this.earlyResolveTimeout = null;
-    }
-
-    const fireAt = Math.max(
-      this.planningStartTime + this.timing.minPlanningMs,
-      now + this.timing.earlySettleMs
-    );
-
-    if (fireAt < this.hardDeadlineAt) {
-      const delay = Math.max(0, fireAt - now);
-      this.earlyResolveTimeout = setTimeout(() => {
-        this.executeResolution();
-      }, delay);
-    }
+  /** Whether a message for this Combat Cycle still counts; one that has resolved never does. */
+  private isCurrentCycle(cycleNumber: number): boolean {
+    return this.phase === 'planning' && cycleNumber === this.cycleNumber;
   }
 
   /**
    * Records a combatant's Lock-In if it is legal. A rejected one is logged and leaves the
    * combatant's previous Lock-In for this Combat Cycle, or Hold if there was none.
-   * Returns whether it was accepted.
    */
-  private lockIn(combatantId: string, action: QueuedAction): boolean {
+  private lockIn(combatantId: string, action: QueuedAction): void {
     const combatant = this.combatants[combatantId];
-    if (!combatant) return false;
+    if (!combatant) return;
 
     const result = this.checkLockIn(combatant, action);
     if (!result.accepted) {
       console.warn(
         `[Room ${this.roomCode}] Rejected Lock-In from ${combatantId} (${action.actionId}): ${result.reason}`
       );
-      return false;
+      return;
     }
     this.queuedActions[combatantId] = toQueuedAction(combatantId, result.action);
     this.lockedInPlayers.add(combatantId);
-    return true;
   }
 
   /** On the wire every Action except Hold names its direction; the server never fills one in. */
@@ -416,14 +313,10 @@ export class GameRoom {
   }
 
   public startRound() {
-    this.clearAllTimers();
-    this.isResolving = false;
+    this.stopCycles();
     this.phase = 'planning';
     this.cycleNumber = 1;
     this.winnerId = undefined;
-    this.queuedActions = {};
-    this.lockedInPlayers.clear();
-    this.humanCommitted.clear();
 
     const occupied = new Set<string>();
     const allCombatants = Object.values(this.combatants);
@@ -462,133 +355,93 @@ export class GameRoom {
       c.facing = spawn.facing;
     }
 
-    this.startPlanningTimer();
+    this.syncState();
+    this.startCycle(performance.now());
   }
 
-  private startPlanningTimer() {
-    this.clearAllTimers();
-    this.isResolving = false;
-    this.phase = 'planning';
-    this.planningStartTime = Date.now();
+  /**
+   * Starts a Combat Cycle that was due at `dueAt`. The timer that got us here fires a little
+   * off; counting from when it was due keeps those delays from adding up.
+   */
+  private startCycle(dueAt: number, outcome?: CombatCycleResult) {
     this.queuedActions = {};
     this.lockedInPlayers.clear();
-    this.humanCommitted.clear();
-
-    // Pre-decide bot actions (bots never block human early resolution)
     for (const combatant of Object.values(this.combatants)) {
       if (combatant.isBot && combatant.isAlive) {
         this.lockInBot(combatant);
       }
     }
 
-    const graceMs = this.computeRoomGraceMs();
-    this.hardDeadlineAt = this.planningStartTime + this.timing.maxPlanningMs + graceMs;
+    // After a stall of whole Combat Cycles (e.g. the machine slept), skip the missed ones
+    // instead of resolving them in a burst nobody can plan for.
+    const now = performance.now();
+    const missedCycles = Math.max(0, Math.floor((now - dueAt) / COMBAT_CYCLE_MS));
+    this.resolveAt = dueAt + (missedCycles + 1) * COMBAT_CYCLE_MS;
+    this.resolveTimeout = setTimeout(() => this.resolveCycle(), this.resolveAt - now);
 
-    this.broadcast({
-      type: 'phase_change',
-      phase: 'planning',
-      durationSeconds: this.timing.maxPlanningMs / 1000,
-      minDurationSeconds: this.timing.minPlanningMs / 1000,
-      cycleNumber: this.cycleNumber,
-      serverTime: this.planningStartTime,
-    });
-    this.syncState();
-
-    this.hardDeadlineTimeout = setTimeout(() => {
-      this.executeResolution();
-    }, this.timing.maxPlanningMs + graceMs);
+    for (const [playerId, socket] of this.playerSockets) {
+      this.sendCycleStart(playerId, socket, outcome);
+    }
   }
 
-  private executeResolution() {
-    if (this.isResolving) return;
-    this.isResolving = true;
-    this.clearAllTimers();
+  /** Each player gets their own countdown, so a lagging player pays for their own lag only. */
+  private sendCycleStart(playerId: string, socket: PlayerTransport, outcome?: CombatCycleResult) {
+    const rttMs = this.playerRttMs.get(playerId) ?? 0;
+    this.send(socket, {
+      type: 'cycle_start',
+      cycleNumber: this.cycleNumber,
+      countdownMs: planningCountdownMs(this.resolveAt - performance.now(), rttMs),
+      outcome,
+    });
+  }
 
-    this.phase = 'resolution';
-
-    // Execute deterministic resolution pipeline; anyone without a Lock-In Holds
-    const result = resolveCombatCycle(
+  private resolveCycle() {
+    // Deterministic; anyone without a Plan Holds
+    const outcome = resolveCombatCycle(
       this.cycleNumber,
       this.combatants,
       this.queuedActions,
       this.gridWidth,
       this.gridHeight
     );
+    this.combatants = outcome.updatedCombatants;
+    this.winnerId = outcome.winnerId;
 
-    this.combatants = result.updatedCombatants;
-    this.winnerId = result.winnerId;
+    if (this.isRoundOver()) {
+      this.phase = 'round_over';
+      this.broadcast({ type: 'round_over', outcome });
+      return;
+    }
 
-    this.broadcast({
-      type: 'phase_change',
-      phase: 'resolution',
-      durationSeconds: this.timing.resolutionMs / 1000,
-      cycleNumber: this.cycleNumber,
-      serverTime: Date.now(),
-    });
-
-    // Broadcast events without an immediate post-resolution state_sync so HP/status isn't spoiled before impact frames
-    this.broadcast({
-      type: 'resolution_results',
-      results: result,
-    });
-
-    const totalCombatants = Object.keys(this.combatants).length;
-    const aliveCombatants = Object.values(this.combatants).filter((c) => c.isAlive);
-    const isRoundOver =
-      totalCombatants > 1
-        ? this.winnerId !== undefined || aliveCombatants.length <= 1
-        : aliveCombatants.length === 0;
-
-    this.resolutionTimeout = setTimeout(() => {
-      if (isRoundOver) {
-        this.phase = 'round_over';
-        this.isResolving = false;
-        this.syncState();
-        return;
-      }
-
-      this.cycleNumber += 1;
-      this.startPlanningTimer();
-    }, this.timing.resolutionMs);
+    this.cycleNumber += 1;
+    this.startCycle(this.resolveAt, outcome);
   }
 
-  private clearAllTimers() {
-    if (this.hardDeadlineTimeout) {
-      clearTimeout(this.hardDeadlineTimeout);
-      this.hardDeadlineTimeout = null;
-    }
-    if (this.earlyResolveTimeout) {
-      clearTimeout(this.earlyResolveTimeout);
-      this.earlyResolveTimeout = null;
-    }
-    if (this.resolutionTimeout) {
-      clearTimeout(this.resolutionTimeout);
-      this.resolutionTimeout = null;
+  private isRoundOver(): boolean {
+    const all = Object.values(this.combatants);
+    const alive = all.filter((c) => c.isAlive);
+    return all.length > 1
+      ? this.winnerId !== undefined || alive.length <= 1
+      : alive.length === 0;
+  }
+
+  private stopCycles() {
+    if (this.resolveTimeout) {
+      clearTimeout(this.resolveTimeout);
+      this.resolveTimeout = null;
     }
   }
 
   public getGameState(): GameState {
-    const remainingSeconds =
-      this.phase === 'planning'
-        ? Math.min(
-            this.timing.maxPlanningMs / 1000,
-            Math.max(0, (this.hardDeadlineAt - Date.now()) / 1000)
-          )
-        : this.phase === 'resolution'
-        ? this.timing.resolutionMs / 1000
-        : 0;
-
     return {
       roomCode: this.roomCode,
       phase: this.phase,
       cycleNumber: this.cycleNumber,
-      phaseTimeRemaining: remainingSeconds,
       gridWidth: this.gridWidth,
       gridHeight: this.gridHeight,
       combatants: this.combatants,
       lockedInPlayers: Array.from(this.lockedInPlayers),
       recentEvents: [],
-      timingConfig: { ...this.timing },
       winnerId: this.winnerId,
     };
   }
@@ -601,11 +454,14 @@ export class GameRoom {
   }
 
   public broadcast(msg: ServerMessage) {
-    const payload = JSON.stringify(msg);
     for (const socket of this.playerSockets.values()) {
-      if (socket.readyState === SOCKET_OPEN) {
-        socket.send(payload);
-      }
+      this.send(socket, msg);
+    }
+  }
+
+  private send(socket: PlayerTransport, msg: ServerMessage) {
+    if (socket.readyState === SOCKET_OPEN) {
+      socket.send(JSON.stringify(msg));
     }
   }
 }
