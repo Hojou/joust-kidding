@@ -22,11 +22,11 @@ function warrior(overrides: Partial<Combatant> = {}): Combatant {
   };
 }
 
-/** A Plan Machine in a world the test controls, in the Planning Phase unless told otherwise. */
-function setup(self: Combatant = warrior(), phase: PlanIntent | null = { kind: 'phase', phase: 'planning' }) {
-  const world: PlanWorld = { self, mapSize: MAP, outcomeShown: true };
+/** A Plan Machine in a world the test controls, planning Combat Cycle 1 unless told otherwise. */
+function setup(self: Combatant = warrior(), start: PlanIntent | null = cycle(1)) {
+  const world: PlanWorld = { self, mapSize: MAP, defeatShown: false };
   const plan = new PlanMachine(() => world);
-  if (phase) plan.handle(phase);
+  if (start) plan.handle(start);
   /** Sends intents in order and returns every message they sent. */
   const run = (...intents: PlanIntent[]): ClientMessage[] =>
     intents.flatMap((intent) => plan.handle(intent).send);
@@ -40,10 +40,13 @@ const act = (actionId: string): HeldKey => ({ kind: 'action', actionId });
 const cancel: PlanIntent = { kind: 'cancel' };
 const hudAction = (actionId: string): PlanIntent => ({ kind: 'action', actionId });
 const hudDirection = (direction: Direction | undefined): PlanIntent => ({ kind: 'direction', direction });
-const phase = (p: 'planning' | 'resolution' | 'round_over' | 'waiting'): PlanIntent => ({ kind: 'phase', phase: p });
+const cycle = (cycleNumber: number): PlanIntent => ({ kind: 'cycle_start', cycleNumber });
+const countdownEnds: PlanIntent = { kind: 'countdown_ended' };
+const roundStops: PlanIntent = { kind: 'round_stopped' };
 
-const lockIn = (actionId: string, direction?: Direction): ClientMessage => ({
+const lockIn = (actionId: string, direction?: Direction, cycleNumber = 1): ClientMessage => ({
   type: 'lock_in',
+  cycleNumber,
   action:
     direction === undefined
       ? { combatantId: 'me', actionId: 'hold' }
@@ -68,7 +71,6 @@ describe('PlanMachine during the Planning Phase', () => {
         from: { x: 3, y: 3 },
         target: { x: 4, y: 3 },
         windUp: 0.35,
-        next: false,
       },
     });
   });
@@ -96,7 +98,7 @@ describe('PlanMachine during the Planning Phase', () => {
     const { plan, run } = setup(warrior({ facing: 'N' }));
 
     expect(run(key(dir('E')), up(dir('E')))).toEqual([lockIn('step', 'E')]);
-    expect(run(cancel)).toEqual([{ type: 'cancel_action' }]);
+    expect(run(cancel)).toEqual([{ type: 'cancel_action', cycleNumber: 1 }]);
     expect(run(key(act('strike_fast')))).toEqual([lockIn('strike_fast', 'N')]);
     expect(plan.view.direction).toBe('N');
   });
@@ -105,7 +107,7 @@ describe('PlanMachine during the Planning Phase', () => {
     const { plan, run } = setup();
     run(key(dir('E')), key(act('block')));
 
-    expect(run(cancel)).toEqual([{ type: 'cancel_action' }]);
+    expect(run(cancel)).toEqual([{ type: 'cancel_action', cycleNumber: 1 }]);
     expect(plan.view).toEqual({
       mode: 'planning',
       action: 'step',
@@ -153,17 +155,64 @@ describe('PlanMachine during the Planning Phase', () => {
   });
 });
 
-describe('PlanMachine after the countdown ends', () => {
-  it('sends nothing during the Locked Moment and keeps the Plan on its way on the Map', () => {
+describe('PlanMachine while the outcome plays', () => {
+  it('plans from where the outcome leaves the combatant, from the start of the cycle', () => {
+    const { plan, world, run } = setup();
+    run(key(dir('E')), up(dir('E')), countdownEnds);
+    // The Step to (4,3) succeeded; on screen it is still under way.
+    world.self = warrior({ position: { x: 4, y: 3 }, facing: 'E' });
+    run(cycle(2));
+
+    expect(run(hudAction('strike_fast'))).toEqual([lockIn('strike_fast', 'E', 2)]);
+    expect(plan.view).toEqual({
+      mode: 'planning',
+      action: 'strike_fast',
+      direction: 'E',
+      status: { kind: 'set', summary: 'FAST STRIKE → E' },
+      telegraph: {
+        actionId: 'strike_fast',
+        direction: 'E',
+        from: { x: 4, y: 3 },
+        target: { x: 5, y: 3 },
+        windUp: 0.15,
+      },
+    });
+  });
+
+  it('checks a Plan against the position after the outcome', () => {
+    const { plan, world, run } = setup(warrior({ position: { x: 1, y: 3 } }));
+    world.self = warrior({ position: { x: 0, y: 3 }, facing: 'W' });
+    run(cycle(2));
+
+    expect(run(hudDirection('W'))).toEqual([]);
+    expect(plan.view.status).toEqual({ kind: 'note', text: 'CANNOT STEP → W' });
+  });
+
+  it('takes no Plan from a defeated player, but says so only once the screen shows it', () => {
+    const { plan, world, run } = setup();
+    world.self = warrior({ isAlive: false, health: 0 });
+    run(cycle(2));
+
+    expect(run(hudAction('block'))).toEqual([]);
+    expect(plan.view).toMatchObject({ mode: 'disabled', status: { kind: 'note' } });
+    expect(plan.view.status).not.toHaveProperty('text');
+
+    world.defeatShown = true;
+    expect(plan.view.status).toEqual({ kind: 'note', text: 'DEFEATED' });
+  });
+});
+
+describe('PlanMachine in the Locked Moment', () => {
+  it('sends nothing and keeps the Plan on its way on the Map', () => {
     const { plan, run } = setup();
-    run(key(dir('E')), up(dir('E')), { kind: 'countdown_ended' });
+    run(key(dir('E')), up(dir('E')), countdownEnds);
 
     expect(plan.view).toMatchObject({
       mode: 'buffering',
       action: 'step',
       direction: undefined,
       status: { kind: 'note', text: 'LOCKED — QUEUE NEXT' },
-      telegraph: { actionId: 'step', direction: 'E', next: false },
+      telegraph: { actionId: 'step', direction: 'E' },
     });
 
     expect(run(key(dir('S')), up(dir('S')))).toEqual([]);
@@ -171,103 +220,73 @@ describe('PlanMachine after the countdown ends', () => {
       action: 'step',
       direction: 'S',
       status: { kind: 'next', summary: 'STEP → S' },
+      telegraph: { actionId: 'step', direction: 'E' },
     });
   });
 
-  it('ignores the countdown outside the Planning Phase', () => {
-    const { plan, run } = setup(warrior(), null);
-    run({ kind: 'countdown_ended' }, { kind: 'state_sync', phase: 'planning' });
-
-    expect(plan.view.mode).toBe('planning');
-  });
-});
-
-describe('PlanMachine during the Resolution Phase', () => {
-  it('sends nothing from any device and sends the next Plan when the Planning Phase starts', () => {
+  it('sends input from any device as the Plan of the next Combat Cycle when it starts', () => {
     const { run } = setup();
-    run(phase('resolution'));
+    run(countdownEnds);
 
     expect(
-      run(key(dir('W')), up(dir('W')), hudAction('strike_fast'), hudDirection('N'), cancel)
+      run(key(dir('W')), up(dir('W')), hudAction('strike_fast'), hudDirection('N'), hudAction('block'))
     ).toEqual([]);
-    expect(run(hudAction('block'))).toEqual([]);
-    expect(run(phase('planning'))).toEqual([lockIn('block', 'N')]);
+    expect(run(cycle(2))).toEqual([lockIn('block', 'N', 2)]);
+  });
+
+  it('fills a missing direction in from the Facing the outcome leaves', () => {
+    const { world, run } = setup(warrior({ facing: 'N' }));
+    run(countdownEnds, hudAction('strike_fast'));
+    world.self = warrior({ facing: 'W' });
+
+    expect(run(cycle(2))).toEqual([lockIn('strike_fast', 'W', 2)]);
+  });
+
+  it('does not send a next Plan that the outcome made illegal, and says why', () => {
+    const { plan, world, run } = setup();
+    run(countdownEnds, hudDirection('W'));
+    world.self = warrior({ position: { x: 0, y: 3 } });
+
+    expect(run(cycle(2))).toEqual([]);
+    expect(plan.view.status).toEqual({ kind: 'note', text: 'CANNOT STEP → W' });
   });
 
   it('never sends cancel_action for a Cancel of the next Plan', () => {
     const { plan, run } = setup();
-    run(phase('resolution'), hudAction('block'));
+    run(countdownEnds, hudAction('block'));
 
     expect(run(cancel)).toEqual([]);
     expect(plan.view).toEqual({
       mode: 'buffering',
       action: 'step',
       direction: undefined,
-      status: { kind: 'note', text: 'RESOLVING — QUEUE NEXT' },
+      status: { kind: 'note', text: 'LOCKED — QUEUE NEXT' },
       telegraph: null,
     });
-    expect(run(phase('planning'))).toEqual([]);
+    expect(run(cycle(2))).toEqual([]);
   });
 
-  it('shows the next Plan as chosen while the outcome still plays', () => {
-    const { plan, world, run } = setup();
-    world.outcomeShown = false;
-    run(phase('resolution'), hudAction('strike_fast'));
-
-    expect(plan.view).toEqual({
-      mode: 'buffering',
-      action: 'strike_fast',
-      direction: undefined,
-      status: { kind: 'next', summary: 'FAST STRIKE' },
-      telegraph: null,
-    });
-  });
-
-  it('previews the next Plan from where the outcome leaves the combatant', () => {
-    const { plan, world, run } = setup();
-    run(phase('resolution'), hudAction('strike_fast'));
-    world.self = warrior({ position: { x: 1, y: 1 }, facing: 'W' });
-
-    expect(plan.view).toEqual({
-      mode: 'buffering',
-      action: 'strike_fast',
-      direction: 'W',
-      status: { kind: 'next', summary: 'FAST STRIKE → W' },
-      telegraph: {
-        actionId: 'strike_fast',
-        direction: 'W',
-        from: { x: 1, y: 1 },
-        target: { x: 0, y: 1 },
-        windUp: 0.15,
-        next: true,
-      },
-    });
-    expect(run(phase('planning'))).toEqual([lockIn('strike_fast', 'W')]);
-  });
-
-  it('says why a next Plan cannot be played from where the outcome leaves the combatant', () => {
-    const { plan, world, run } = setup();
-    run(phase('resolution'), hudDirection('W'));
-    world.self = warrior({ position: { x: 0, y: 3 } });
-
-    expect(plan.view.status).toEqual({ kind: 'note', text: 'CANNOT STEP → W' });
-    expect(plan.view.telegraph).toBeNull();
-    expect(run(phase('planning'))).toEqual([]);
-  });
-
-  it('repeats held keys into every new Planning Phase', () => {
+  it('repeats held keys into every new Combat Cycle', () => {
     const { run } = setup();
-    run(key(dir('E')), phase('resolution'));
+    run(key(dir('E')), countdownEnds);
 
-    expect(run(phase('planning'))).toEqual([lockIn('step', 'E')]);
-    run(phase('resolution'), up(dir('E')));
-    expect(run(phase('planning'))).toEqual([]);
+    expect(run(cycle(2))).toEqual([lockIn('step', 'E', 2)]);
+    run(countdownEnds, up(dir('E')));
+    expect(run(cycle(3))).toEqual([]);
+  });
+
+  it('starts only while a Combat Cycle is running', () => {
+    const { plan, run } = setup(warrior(), null);
+    run(countdownEnds, cycle(1));
+
+    expect(plan.view.mode).toBe('planning');
   });
 });
 
 describe('PlanMachine without a Plan to make', () => {
   it('ignores every input while defeated and says so', () => {
-    const { plan, run } = setup(warrior({ isAlive: false, health: 0 }));
+    const { plan, world, run } = setup(warrior({ isAlive: false, health: 0 }));
+    world.defeatShown = true;
 
     expect(run(key(dir('E')), hudAction('block'), cancel)).toEqual([]);
     expect(plan.view).toEqual({
@@ -280,10 +299,10 @@ describe('PlanMachine without a Plan to make', () => {
   });
 
   it('ignores every input before the Round starts and clears the Plan when it ends', () => {
-    const { plan, run } = setup(warrior(), phase('waiting'));
+    const { plan, run } = setup(warrior(), null);
     expect(run(hudDirection('E'), cancel)).toEqual([]);
 
-    run(phase('planning'), hudAction('block'), phase('round_over'));
+    run(cycle(1), hudAction('block'), roundStops);
     expect(plan.view).toEqual({
       mode: 'disabled',
       action: 'step',
@@ -291,7 +310,7 @@ describe('PlanMachine without a Plan to make', () => {
       status: { kind: 'note' },
       telegraph: null,
     });
-    expect(run(phase('planning'))).toEqual([]);
+    expect(run(cycle(1))).toEqual([]);
   });
 
   it('ignores input before the server says which combatant is ours', () => {
@@ -300,18 +319,10 @@ describe('PlanMachine without a Plan to make', () => {
     expect(run(hudDirection('E'))).toEqual([]);
   });
 
-  it('drops the next Plan when a state sync says the Round is over', () => {
+  it('drops the next Plan when the Round is over', () => {
     const { run } = setup();
-    run(phase('resolution'), hudAction('block'), { kind: 'state_sync', phase: 'round_over' });
+    run(countdownEnds, hudAction('block'), roundStops);
 
-    expect(run(phase('planning'))).toEqual([]);
-  });
-
-  it('starts taking input when a state sync says a Planning Phase is on', () => {
-    const { plan, run } = setup(warrior(), null);
-    run({ kind: 'state_sync', phase: 'planning' });
-
-    expect(plan.view.mode).toBe('planning');
-    expect(run(hudDirection('E'))).toEqual([lockIn('step', 'E')]);
+    expect(run(cycle(1))).toEqual([]);
   });
 });

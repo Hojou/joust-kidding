@@ -1,16 +1,14 @@
 import {
   CombatCycleResult,
-  Combatant,
   Direction,
   MapSize,
   PhaseType,
   Position,
   ServerMessage,
-  TIMING_PRESETS,
-  TimingConfig,
 } from '@game/shared';
 import * as THREE from 'three';
 import { AudioCues } from './audio.js';
+import { CombatantsView } from './combatantsView.js';
 import { NetworkManager } from './network.js';
 import { PlanIntent, PlanMachine, PlanView } from './planMachine.js';
 import { ResolutionCue, scheduleResolutionCues } from './resolutionCues.js';
@@ -26,13 +24,10 @@ interface TimelineEntry {
   run: () => void;
 }
 
-interface ActiveResolutionTimeline {
-  runId: number;
+interface OutcomeTimeline {
   startTime: number;
   entries: TimelineEntry[];
   endAtMs: number;
-  finished: boolean;
-  onFinish: () => void;
 }
 
 class GameApp {
@@ -44,30 +39,25 @@ class GameApp {
   private network: NetworkManager;
 
   private characters: Map<string, CharacterMesh> = new Map();
-  private localCombatants: Record<string, Combatant> = {};
+  private readonly combatants = new CombatantsView();
   private myPlayerId: string | null = null;
 
   private plan = new PlanMachine(() => ({
-    self: this.myPlayerId ? this.localCombatants[this.myPlayerId] : undefined,
+    self: this.myPlayerId ? this.combatants.actual[this.myPlayerId] : undefined,
     mapSize: this.mapSize,
-    outcomeShown:
-      !this.awaitingResolutionResults &&
-      (this.activeTimeline === null || this.activeTimeline.finished),
+    defeatShown:
+      this.myPlayerId !== null && this.combatants.shown[this.myPlayerId]?.isAlive === false,
   }));
   private mapSize: MapSize = { width: 7, height: 7 };
-  private isResolvingPhase = false;
-  private awaitingResolutionResults = false;
   private currentPhase: PhaseType = 'waiting';
-  private combatantCount = 1;
-  private currentTiming: TimingConfig = { ...TIMING_PRESETS.normal };
+  private cycleNumber = 0;
 
-  // Continuous smooth timer tracking
-  private phaseStartTime = performance.now();
-  private phaseDurationMs = TIMING_PRESETS.normal.maxPlanningMs;
+  // This player's own countdown, from when `cycle_start` arrived.
+  private countdownStartedAt = 0;
+  private countdownMs = 0;
 
-  // Concurrent timeline playback
-  private resolutionRunId = 0;
-  private activeTimeline: ActiveResolutionTimeline | null = null;
+  /** The previous Combat Cycle's outcome while it plays; `null` once it has played out. */
+  private timeline: OutcomeTimeline | null = null;
 
   private raycaster = new THREE.Raycaster();
   private mouse = new THREE.Vector2();
@@ -91,22 +81,8 @@ class GameApp {
         this.network.send({ type: 'add_bot', isDummy: isDummy ?? false });
       },
       onRestart: () => {
-        this.activeTimeline = null;
-        this.resolutionRunId++;
-        this.isResolvingPhase = false;
-        this.awaitingResolutionResults = false;
-        this.mapRenderer.clearAllHighlights();
-        this.mapRenderer.clearTargetTelegraph();
-        for (const char of this.characters.values()) {
-          char.clearPlanningIntent();
-        }
-        this.hud.showOutcomeCallouts([]);
         this.applyPlan({ kind: 'reset' });
         this.network.send({ type: 'start_round' });
-      },
-      onTogglePace: () => {
-        const nextPreset = this.currentTiming.preset === 'normal' ? 'blitz' : 'normal';
-        this.network.send({ type: 'set_timing_preset', preset: nextPreset });
       },
     });
 
@@ -120,13 +96,6 @@ class GameApp {
     window.addEventListener('click', this.onMouseClick.bind(this));
 
     this.animate();
-  }
-
-  private finalizeActiveTimelineIfPending(): void {
-    if (this.activeTimeline && !this.activeTimeline.finished) {
-      this.activeTimeline.finished = true;
-      this.activeTimeline.onFinish();
-    }
   }
 
   private actionHighlightColor(actionId: string): number {
@@ -164,66 +133,27 @@ class GameApp {
     if (!telegraph) {
       this.mapRenderer.clearHighlight('player');
       this.mapRenderer.clearTargetTelegraph();
-      if (view.mode === 'planning') myChar?.clearPlanningIntent();
+      if (view.mode === 'planning' && !this.combatants.isPlaying) myChar?.clearPlanningIntent();
       return;
     }
 
-    const { actionId, direction, from, target, windUp, next } = telegraph;
-    // A preview of the next Plan draws on the Map only, so the outcome's Facing stays.
-    if (!next) myChar?.setPlanningIntent(actionId, direction, windUp);
-    this.mapRenderer.setTargetTelegraph(from.x, from.y, target.x, target.y, actionId, direction, windUp, next);
+    const { actionId, direction, from, target, windUp } = telegraph;
+    // The Map shows the Plan at once; the Warrior takes its stance when the outcome has played.
+    if (!this.combatants.isPlaying) myChar?.setPlanningIntent(actionId, direction, windUp);
+    this.mapRenderer.setTargetTelegraph(from.x, from.y, target.x, target.y, actionId, direction, windUp);
     this.mapRenderer.setHighlight(target.x, target.y, this.actionHighlightColor(actionId), 'player');
   }
 
   private handleServerMessage(msg: ServerMessage) {
     switch (msg.type) {
       case 'state_sync': {
-        if (msg.state.timingConfig) {
-          this.currentTiming = msg.state.timingConfig;
-          this.hud.updateTimingConfig(this.currentTiming);
-        }
         this.currentPhase = msg.state.phase;
+        this.cycleNumber = msg.state.cycleNumber;
         this.mapSize = { width: msg.state.gridWidth, height: msg.state.gridHeight };
-        this.combatantCount = Object.keys(msg.state.combatants).length;
-        this.isResolvingPhase = msg.state.phase === 'resolution';
-
-        if (msg.state.phase === 'round_over' || msg.state.phase === 'waiting') {
-          this.awaitingResolutionResults = false;
-        }
-        this.plan.handle({ kind: 'state_sync', phase: msg.state.phase });
-
-        if (this.isResolvingPhase && this.activeTimeline && !this.activeTimeline.finished) {
-          for (const [id, c] of Object.entries(msg.state.combatants)) {
-            if (!this.localCombatants[id]) {
-              this.localCombatants[id] = JSON.parse(JSON.stringify(c)) as Combatant;
-            }
-          }
-        } else {
-          this.localCombatants = JSON.parse(
-            JSON.stringify(msg.state.combatants)
-          ) as Record<string, Combatant>;
-        }
-
-        this.syncCombatants(this.localCombatants);
-        this.hud.updatePhase(
-          msg.state.phase,
-          msg.state.phaseTimeRemaining,
-          msg.state.cycleNumber,
-          this.combatantCount
-        );
-        this.hud.updateCombatants(this.localCombatants, this.myPlayerId);
-
-        if (!this.isResolvingPhase && msg.state.phase === 'planning') {
-          const now = performance.now();
-          const currentRemaining = Math.max(
-            0,
-            (this.phaseDurationMs - (now - this.phaseStartTime)) / 1000
-          );
-          if (Math.abs(currentRemaining - msg.state.phaseTimeRemaining) > 0.8) {
-            this.phaseDurationMs = Math.max(500, msg.state.phaseTimeRemaining * 1000);
-            this.phaseStartTime = now;
-          }
-        }
+        this.combatants.sync(msg.state.combatants);
+        if (msg.state.phase !== 'planning') this.plan.handle({ kind: 'round_stopped' });
+        this.syncCombatants();
+        this.showPhase();
         break;
       }
       case 'welcome': {
@@ -238,66 +168,28 @@ class GameApp {
         this.hud.updatePing(liveRtt);
         break;
       }
-      case 'phase_change': {
-        this.currentPhase = msg.phase;
-        this.phaseStartTime = performance.now();
-        this.phaseDurationMs = msg.durationSeconds * 1000;
-        this.hud.updatePhase(
-          msg.phase,
-          msg.durationSeconds,
-          msg.cycleNumber,
-          this.combatantCount
-        );
-
-        switch (msg.phase) {
-          case 'planning': {
-            this.finalizeActiveTimelineIfPending();
-            this.activeTimeline = null;
-            this.resolutionRunId++;
-            this.isResolvingPhase = false;
-            this.awaitingResolutionResults = false;
-            this.mapRenderer.clearAllHighlights();
-            this.mapRenderer.clearTargetTelegraph();
-            for (const char of this.characters.values()) {
-              char.clearPlanningIntent();
-            }
-            this.applyPlan({ kind: 'phase', phase: 'planning' });
-
-            this.hud.logTicker(`--- Combat Cycle ${msg.cycleNumber} Planning Started ---`);
-            break;
-          }
-          case 'resolution': {
-            this.isResolvingPhase = true;
-            this.awaitingResolutionResults = true;
-            this.mapRenderer.clearTargetTelegraph();
-            this.mapRenderer.clearHighlight('player');
-            for (const [id, char] of this.characters.entries()) {
-              if (id === this.myPlayerId) {
-                char.hidePlanningTelegraph();
-              } else {
-                char.clearPlanningIntent();
-              }
-            }
-            this.applyPlan({ kind: 'phase', phase: 'resolution' });
-            break;
-          }
-          case 'round_over':
-          case 'waiting': {
-            this.finalizeActiveTimelineIfPending();
-            this.activeTimeline = null;
-            this.resolutionRunId++;
-            this.isResolvingPhase = false;
-            this.awaitingResolutionResults = false;
-            // A finished Round keeps its last callouts on screen; a new lobby starts clean.
-            if (msg.phase === 'waiting') this.hud.showOutcomeCallouts([]);
-            this.applyPlan({ kind: 'phase', phase: msg.phase });
-            break;
-          }
+      case 'cycle_start': {
+        this.currentPhase = 'planning';
+        this.cycleNumber = msg.cycleNumber;
+        this.countdownStartedAt = performance.now();
+        this.countdownMs = msg.countdownMs;
+        this.settleOutcome();
+        if (msg.outcome) {
+          this.playOutcome(msg.outcome);
+        } else {
+          this.hud.showOutcomeCallouts([]);
         }
+        this.showPhase();
+        this.applyPlan({ kind: 'cycle_start', cycleNumber: msg.cycleNumber });
+        this.hud.logTicker(`--- Combat Cycle ${msg.cycleNumber} ---`);
         break;
       }
-      case 'resolution_results': {
-        this.scheduleResolutionTimeline(msg.results);
+      case 'round_over': {
+        this.settleOutcome();
+        this.playOutcome(msg.outcome);
+        this.currentPhase = 'round_over';
+        this.countdownMs = 0;
+        this.applyPlan({ kind: 'round_stopped' });
         break;
       }
       case 'player_joined': {
@@ -312,7 +204,16 @@ class GameApp {
     }
   }
 
-  private syncCombatants(combatants: Record<string, Combatant>) {
+  /** Shows the phase, but never says the Round is over before its last outcome has played. */
+  private showPhase() {
+    if (this.currentPhase === 'round_over' && this.combatants.isPlaying) return;
+    const count = Object.keys(this.combatants.actual).length;
+    this.hud.updatePhase(this.currentPhase, this.cycleNumber, count);
+  }
+
+  /** Draws every combatant as the screen should show it now. */
+  private syncCombatants() {
+    const combatants = this.combatants.shown;
     if (!this.myPlayerId) {
       const firstHuman = Object.values(combatants).find((c) => !c.isBot);
       if (firstHuman) {
@@ -335,7 +236,7 @@ class GameApp {
             charMesh.resetAlive(c);
           } else {
             charMesh.updateHealth(c.health, c.maxHealth);
-            if (!this.isResolvingPhase) {
+            if (!this.combatants.isPlaying) {
               if (
                 charMesh.group.position.x !== c.position.x ||
                 charMesh.group.position.z !== c.position.y
@@ -360,27 +261,23 @@ class GameApp {
       }
     }
 
+    this.hud.updateCombatants(combatants, this.myPlayerId);
     this.renderPlan();
   }
 
-  private scheduleResolutionTimeline(results: CombatCycleResult) {
-    this.awaitingResolutionResults = false;
-    const runId = ++this.resolutionRunId;
+  /** Starts playing an outcome underneath the Planning Phase (ADR 0010). */
+  private playOutcome(outcome: CombatCycleResult) {
+    this.combatants.startOutcome(outcome.updatedCombatants);
     this.mapRenderer.clearAllHighlights();
+    if (this.myPlayerId) this.characters.get(this.myPlayerId)?.hidePlanningTelegraph();
 
     const entries: TimelineEntry[] = [];
     const at = (triggerAtMs: number, run: () => void) => {
-      entries.push({
-        triggerAtMs,
-        fired: false,
-        run: () => {
-          if (runId === this.resolutionRunId) run();
-        },
-      });
+      entries.push({ triggerAtMs, fired: false, run });
     };
 
     let endAtMs = 0;
-    for (const cue of scheduleResolutionCues(results, this.localCombatants, this.myPlayerId)) {
+    for (const cue of scheduleResolutionCues(outcome, this.combatants.shown, this.myPlayerId)) {
       if (cue.kind === 'settle') {
         endAtMs = cue.atMs;
       } else {
@@ -390,42 +287,22 @@ class GameApp {
     // A stable sort keeps same-time cues in schedule order (a health change before its defeat).
     entries.sort((a, b) => a.triggerAtMs - b.triggerAtMs);
 
-    this.activeTimeline = {
-      runId,
-      startTime: performance.now(),
-      entries,
-      endAtMs,
-      finished: false,
-      onFinish: () => {
-        if (runId !== this.resolutionRunId) return;
-        this.mapRenderer.clearAllHighlights();
-        this.localCombatants = JSON.parse(
-          JSON.stringify(results.updatedCombatants)
-        ) as Record<string, Combatant>;
-        for (const c of Object.values(this.localCombatants)) {
-          const charMesh = this.characters.get(c.id);
-          if (charMesh) {
-            charMesh.combatant = c;
-            if (c.isAlive) {
-              charMesh.group.position.set(c.position.x, 0, c.position.y);
-              charMesh.updateFacing(c.facing);
-              charMesh.updateHealth(c.health, c.maxHealth);
-            } else {
-              charMesh.animateDefeat();
-            }
-          }
-        }
-        this.hud.updateCombatants(this.localCombatants, this.myPlayerId);
-        this.renderPlan();
+    const winner = outcome.winnerId ? outcome.updatedCombatants[outcome.winnerId] : undefined;
+    if (winner) at(endAtMs, () => this.hud.logTicker(`🏆 ${winner.name} is the Victor!`));
 
-        const winner = results.winnerId
-          ? results.updatedCombatants[results.winnerId]
-          : undefined;
-        if (winner) {
-          this.hud.logTicker(`🏆 ${winner.name} is the Victor!`);
-        }
-      },
-    };
+    this.timeline = { startTime: performance.now(), entries, endAtMs };
+  }
+
+  /** Ends any outcome still playing and shows the actual state. */
+  private settleOutcome() {
+    this.timeline = null;
+    this.combatants.settle();
+    this.mapRenderer.clearAllHighlights();
+    for (const char of this.characters.values()) {
+      char.clearPlanningIntent();
+    }
+    this.syncCombatants();
+    this.showPhase();
   }
 
   /** Plays one cue on the Three.js scene and HUD, plus any follow-up (e.g. clearing a tile highlight). */
@@ -497,11 +374,11 @@ class GameApp {
         return;
       case 'health':
         at(cue.atMs, () => {
-          const local = this.localCombatants[cue.combatantId];
-          if (!local) return;
-          local.health = cue.health;
-          mesh(cue.combatantId)?.updateHealth(cue.health, local.maxHealth);
-          this.hud.updateCombatants(this.localCombatants, this.myPlayerId);
+          const maxHealth = this.combatants.shown[cue.combatantId]?.maxHealth;
+          if (maxHealth === undefined) return;
+          this.combatants.showHealth(cue.combatantId, cue.health);
+          mesh(cue.combatantId)?.updateHealth(cue.health, maxHealth);
+          this.hud.updateCombatants(this.combatants.shown, this.myPlayerId);
         });
         return;
       case 'defeat':
@@ -509,12 +386,8 @@ class GameApp {
           const target = mesh(cue.combatantId);
           target?.showCombatNotification('💀 DEFEATED', 'hit', 1800);
           target?.animateDefeat();
-          const local = this.localCombatants[cue.combatantId];
-          if (local) {
-            local.isAlive = false;
-            local.health = 0;
-            this.hud.updateCombatants(this.localCombatants, this.myPlayerId);
-          }
+          this.combatants.showDefeat(cue.combatantId);
+          this.hud.updateCombatants(this.combatants.shown, this.myPlayerId);
           if (cue.combatantId === this.myPlayerId) this.renderPlan();
         });
         return;
@@ -622,8 +495,8 @@ class GameApp {
   }
 
   private stepTimeline(now: number) {
-    const timeline = this.activeTimeline;
-    if (!timeline || timeline.runId !== this.resolutionRunId) return;
+    const timeline = this.timeline;
+    if (!timeline) return;
 
     const elapsed = now - timeline.startTime;
     for (const entry of timeline.entries) {
@@ -633,10 +506,7 @@ class GameApp {
       }
     }
 
-    if (!timeline.finished && elapsed >= timeline.endAtMs) {
-      timeline.finished = true;
-      timeline.onFinish();
-    }
+    if (elapsed >= timeline.endAtMs) this.settleOutcome();
   }
 
   private animate() {
@@ -649,9 +519,8 @@ class GameApp {
     if (this.currentPhase === 'waiting') {
       this.hud.updateSmoothTimer(1, 0);
     } else {
-      const elapsed = now - this.phaseStartTime;
-      const remaining = Math.max(0, this.phaseDurationMs - elapsed);
-      const ratio = this.phaseDurationMs > 0 ? remaining / this.phaseDurationMs : 0;
+      const remaining = Math.max(0, this.countdownMs - (now - this.countdownStartedAt));
+      const ratio = this.countdownMs > 0 ? remaining / this.countdownMs : 0;
       this.hud.updateSmoothTimer(ratio, remaining / 1000);
 
       if (this.currentPhase === 'planning' && remaining <= 0 && !this.plan.isLocked) {

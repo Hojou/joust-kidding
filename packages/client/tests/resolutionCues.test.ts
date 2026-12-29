@@ -1,7 +1,7 @@
+import { COMBAT_CYCLE_MS } from '@game/shared';
 import type { CombatCycleResult, Combatant, ResolutionEvent } from '@game/shared';
 import { describe, expect, it } from 'vitest';
 import {
-  COMBAT_CYCLE_MS,
   ResolutionCue,
   scheduleResolutionCues,
 } from '../src/resolutionCues.js';

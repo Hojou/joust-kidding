@@ -11,30 +11,23 @@ import {
 import type { HeldKey } from '../src/inputState.js';
 
 describe('getInputMode', () => {
-  it('allows buffering throughout the entire Resolution Phase for alive players', () => {
-    expect(getInputMode('resolution', true, true)).toBe('buffering');
-    expect(getInputMode('resolution', false, true)).toBe('buffering');
+  it('plans this Combat Cycle until the countdown ends, then the next one', () => {
+    expect(getInputMode(true, false, true)).toBe('planning');
+    expect(getInputMode(true, true, true)).toBe('buffering');
   });
 
-  it('allows buffering during the end-of-Planning lock window', () => {
-    expect(getInputMode('planning', false, true)).toBe('planning');
-    expect(getInputMode('planning', true, true)).toBe('buffering');
-  });
-
-  it('disables input when waiting, round_over, or defeated', () => {
-    expect(getInputMode('waiting', false, true)).toBe('disabled');
-    expect(getInputMode('round_over', false, true)).toBe('disabled');
-    expect(getInputMode('planning', false, false)).toBe('disabled');
-    expect(getInputMode('resolution', true, false)).toBe('disabled');
+  it('disables input when no Combat Cycle is running, or when defeated', () => {
+    expect(getInputMode(false, false, true)).toBe('disabled');
+    expect(getInputMode(true, false, false)).toBe('disabled');
+    expect(getInputMode(true, true, false)).toBe('disabled');
   });
 });
 
 describe('PlanningInputState buffering across Combat Cycles', () => {
-  it('buffers an immediate Step direction during Resolution and flushes it on next Planning', () => {
+  it('buffers an immediate Step direction in the Locked Moment and flushes it on next Planning', () => {
     const state = new PlanningInputState();
 
-    // User presses East right after seeing their previous Step resolve during Resolution
-    const res = state.selectDirection('E', getInputMode('resolution', true, true));
+    const res = state.selectDirection('E', getInputMode(true, true, true));
     expect(res).toEqual({
       kind: 'buffered',
       buffer: { action: 'step', direction: 'E' },
@@ -52,7 +45,7 @@ describe('PlanningInputState buffering across Combat Cycles', () => {
 
   it('supports two-handed combo buffering, direction changes, and switching back to Step', () => {
     const state = new PlanningInputState();
-    const mode = getInputMode('resolution', true, true);
+    const mode = getInputMode(true, true, true);
 
     // Direction first, then heavy strike
     state.selectDirection('E', mode);
@@ -73,7 +66,7 @@ describe('PlanningInputState buffering across Combat Cycles', () => {
     });
 
     // Action first, then direction
-    state.clearBuffer();
+    state.cancel(mode);
     const fastOnly = state.selectAction('strike_fast', mode);
     expect(fastOnly).toEqual({
       kind: 'buffered',
@@ -89,9 +82,9 @@ describe('PlanningInputState buffering across Combat Cycles', () => {
     });
   });
 
-  it('preserves directionless action buffer so Facing fills in after Resolution completes', () => {
+  it('preserves directionless action buffer so Facing fills in from where the outcome leaves it', () => {
     const state = new PlanningInputState();
-    const mode = getInputMode('resolution', true, true);
+    const mode = getInputMode(true, true, true);
 
     const res = state.selectAction('strike_fast', mode);
     expect(res).toEqual({
@@ -108,9 +101,9 @@ describe('PlanningInputState buffering across Combat Cycles', () => {
     });
   });
 
-  it('buffers explicit Hold when centre D-pad button is pressed during Resolution', () => {
+  it('buffers explicit Hold when centre D-pad button is pressed in the Locked Moment', () => {
     const state = new PlanningInputState();
-    const mode = getInputMode('resolution', true, true);
+    const mode = getInputMode(true, true, true);
 
     state.selectDirection('E', mode);
     const stay = state.selectDirection(undefined, mode);
@@ -127,9 +120,9 @@ describe('PlanningInputState buffering across Combat Cycles', () => {
     });
   });
 
-  it('clears the buffer when Cancel is pressed during Resolution without cancelling Planning', () => {
+  it('clears the buffer when Cancel is pressed in the Locked Moment without cancelling Planning', () => {
     const state = new PlanningInputState();
-    const mode = getInputMode('resolution', true, true);
+    const mode = getInputMode(true, true, true);
 
     state.selectDirection('W', mode);
     state.selectAction('block', mode);
@@ -149,15 +142,15 @@ describe('PlanningInputState buffering across Combat Cycles', () => {
     });
   });
 
-  it('buffers during locked Planning and carries that buffer into Resolution and next Planning', () => {
+  it('buffers in the Locked Moment, refines it, and carries it into the next Planning Phase', () => {
     const state = new PlanningInputState();
 
     // Locked-in choice during the Planning Phase of Combat Cycle 1
-    state.selectDirection('E', getInputMode('planning', false, true));
+    state.selectDirection('E', getInputMode(true, false, true));
     expect(state.selection).toEqual({ action: 'step', direction: 'E' });
 
-    // Local timer hits 0s -> inputLocked=true while waiting for server phase_change('resolution')
-    const lockedBuf = state.selectDirection('N', getInputMode('planning', true, true));
+    // The countdown ends: the Locked Moment
+    const lockedBuf = state.selectDirection('N', getInputMode(true, true, true));
     expect(lockedBuf).toEqual({
       kind: 'buffered',
       buffer: { action: 'step', direction: 'N' },
@@ -166,9 +159,8 @@ describe('PlanningInputState buffering across Combat Cycles', () => {
     // Current planning selection stays untouched for the resolving Combat Cycle
     expect(state.selection).toEqual({ action: 'step', direction: 'E' });
 
-    // Buffer survives into Resolution and accepts further refinement
-    const updatedInRes = state.selectAction('strike_fast', getInputMode('resolution', true, true));
-    expect(updatedInRes).toEqual({
+    const refined = state.selectAction('strike_fast', getInputMode(true, true, true));
+    expect(refined).toEqual({
       kind: 'buffered',
       buffer: { action: 'strike_fast', direction: 'N' },
       choice: { actionId: 'strike_fast', direction: 'N' },
@@ -195,7 +187,7 @@ describe('PlanningInputState buffering across Combat Cycles', () => {
     expect(state.activeDirection('planning')).toBe('E');
   });
 
-  it('ignores all inputs when disabled and clears state on clearBuffer/resetAll', () => {
+  it('ignores all inputs when disabled and clears state on Cancel and resetAll', () => {
     const state = new PlanningInputState();
 
     expect(state.selectDirection('N', 'disabled')).toEqual({ kind: 'ignored' });
@@ -206,7 +198,7 @@ describe('PlanningInputState buffering across Combat Cycles', () => {
     state.selectDirection('W', 'buffering');
     expect(state.bufferedChoice).toEqual({ actionId: 'step', direction: 'W' });
 
-    state.clearBuffer();
+    state.cancel('buffering');
     expect(state.bufferedInput).toBeNull();
     expect(state.bufferedChoice).toBeNull();
     expect(state.selection).toEqual({ action: 'step', direction: 'S' });

@@ -1,4 +1,4 @@
-import { ACTIONS, Combatant, Direction, PhaseType, TimingConfig } from '@game/shared';
+import { ACTIONS, Combatant, Direction, PhaseType } from '@game/shared';
 import { HeldKey, heldKeyFor, isCancelKey } from '../inputState.js';
 import { OutcomeCallout, outcomeCalloutText } from '../outcomeCallouts.js';
 import { requireElement } from './dom.js';
@@ -16,7 +16,6 @@ export interface HudCallbacks {
   onKeysReleased: () => void;
   onAddBot: (isDummy?: boolean) => void;
   onRestart: () => void;
-  onTogglePace: () => void;
 }
 
 /** Each D-pad button's element id and the direction it picks; the centre one picks none. */
@@ -42,7 +41,6 @@ export class HudManager {
   private eventTicker: HTMLElement;
   private pacingBarFill: HTMLElement;
   private hudPing: HTMLElement;
-  private btnPace: HTMLElement;
   private cycleTimerCard: HTMLElement;
 
   // Vitality & Danger HUD elements
@@ -67,7 +65,6 @@ export class HudManager {
     this.eventTicker = requireElement('event-ticker');
     this.pacingBarFill = requireElement('pacing-bar-fill');
     this.hudPing = requireElement('hud-ping');
-    this.btnPace = requireElement('btn-pace');
     this.cycleTimerCard = requireElement('cycle-timer-card');
 
     // Action Slots
@@ -122,9 +119,6 @@ export class HudManager {
     }
 
     // Top buttons
-    this.btnPace.addEventListener('click', () => {
-      callbacks.onTogglePace();
-    });
     requireElement('btn-add-dummy').addEventListener('click', () => {
       callbacks.onAddBot(true);
     });
@@ -164,17 +158,6 @@ export class HudManager {
       this.hudPing.style.color = '#fbbf24';
     } else {
       this.hudPing.style.color = '#f87171';
-    }
-  }
-
-  public updateTimingConfig(config: TimingConfig) {
-    const maxSec = (config.maxPlanningMs / 1000).toFixed(1);
-    if (config.preset === 'blitz') {
-      this.btnPace.textContent = `🔥 Pace: Blitz (${maxSec}s)`;
-      this.btnPace.style.borderColor = '#f59e0b';
-    } else {
-      this.btnPace.textContent = `⚡ Pace: Normal (${maxSec}s)`;
-      this.btnPace.style.borderColor = 'rgba(255, 255, 255, 0.15)';
     }
   }
 
@@ -297,30 +280,17 @@ export class HudManager {
     }
   }
 
-  public updatePhase(phase: PhaseType, _timeRemaining: number, cycleNumber: number, combatantCount = 2) {
+  public updatePhase(phase: PhaseType, cycleNumber: number, combatantCount = 2) {
     const soloTag = combatantCount === 1 ? ' (Solo)' : '';
     this.cycleDisplay.textContent = `Cycle ${cycleNumber}${soloTag}`;
 
+    const roundOver = phase === 'round_over';
+    this.phaseDisplay.classList.toggle('round-over', roundOver);
+    this.cycleTimerCard.classList.toggle('round-over', roundOver);
     if (phase === 'planning') {
       this.phaseDisplay.textContent = combatantCount === 1 ? 'SOLO PRACTICE (PLANNING)' : 'PLANNING PHASE';
-      this.phaseDisplay.className = 'phase-tag';
-      this.pacingBarFill.classList.remove('resolution');
-      this.cycleTimerCard.classList.remove('resolution');
-    } else if (phase === 'resolution') {
-      this.phaseDisplay.textContent = combatantCount === 1 ? 'RESOLVING ACTION...' : 'RESOLVING COMBAT...';
-      this.phaseDisplay.className = 'phase-tag resolution';
-      this.pacingBarFill.classList.add('resolution');
-      this.cycleTimerCard.classList.add('resolution');
-    } else if (phase === 'round_over') {
-      this.phaseDisplay.textContent = 'ROUND OVER';
-      this.phaseDisplay.className = 'phase-tag resolution';
-      this.pacingBarFill.classList.remove('resolution');
-      this.cycleTimerCard.classList.add('resolution');
     } else {
-      this.phaseDisplay.textContent = 'WAITING FOR PLAYERS';
-      this.phaseDisplay.className = 'phase-tag';
-      this.pacingBarFill.classList.remove('resolution');
-      this.cycleTimerCard.classList.remove('resolution');
+      this.phaseDisplay.textContent = roundOver ? 'ROUND OVER' : 'WAITING FOR PLAYERS';
     }
   }
 

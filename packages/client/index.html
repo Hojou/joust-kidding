@@ -224,10 +224,6 @@
         box-shadow: 0 0 10px rgba(96, 165, 250, 0.8);
         will-change: width;
       }
-      .pacing-bar-fill.resolution {
-        background: linear-gradient(90deg, #ec4899, #f43f5e);
-        box-shadow: 0 0 10px rgba(244, 63, 94, 0.8);
-      }
 
       /* Screen Edge Danger Vignette */
       .danger-vignette {
@@ -283,10 +279,10 @@
         padding: 10px 24px;
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
       }
-      .cycle-timer-card.resolution {
+      .cycle-timer-card.round-over {
         border-color: #ec4899;
       }
-      .cycle-timer-card.resolution .timer-display {
+      .cycle-timer-card.round-over .timer-display {
         color: #f472b6;
       }
       .cycle-label {
@@ -310,7 +306,7 @@
         background: #1e3a8a;
         color: #93c5fd;
       }
-      .phase-tag.resolution {
+      .phase-tag.round-over {
         background: #831843;
         color: #f472b6;
       }
@@ -656,7 +652,6 @@
         <!-- Top Right: Actions & Combatant Health Roster -->
         <div class="top-right-panel">
           <div class="top-actions interactive">
-            <button class="btn" id="btn-pace" title="Switch round pace between Normal (2.5s max) and Blitz (1.2s max)">⚡ Pace: Normal (2.5s)</button>
             <button class="btn" id="btn-add-dummy" title="Spawn an immobile dummy right next to you to test attacks and telegraphs">+ Add Training Dummy (Passive)</button>
             <button class="btn" id="btn-add-bot" title="Spawn an aggressive AI bot that fights back">+ Add Sparring Bot (Active)</button>
             <button class="btn btn-primary" id="btn-restart">Restart Round</button>

@@ -1,4 +1,4 @@
-import { ActionChoice, Direction, HOLD, PhaseType } from '@game/shared';
+import { ActionChoice, Direction, HOLD } from '@game/shared';
 
 export type InputMode = 'disabled' | 'planning' | 'buffering';
 
@@ -48,21 +48,12 @@ export type CancelResult =
   | { kind: 'cancelled_buffer'; hadBuffer: boolean };
 
 /**
- * Determines how player input should be routed for the current Combat Cycle state.
- * During Resolution (and the brief end-of-Planning lock window) living players can
- * buffer their next Combat Cycle action at any time.
+ * Where player input goes: to this Combat Cycle's Plan while its countdown runs, and to the
+ * next one's in the Locked Moment after it.
  */
-export function getInputMode(phase: PhaseType, inputLocked: boolean, isAlive: boolean): InputMode {
-  if (!isAlive) return 'disabled';
-  switch (phase) {
-    case 'planning':
-      return inputLocked ? 'buffering' : 'planning';
-    case 'resolution':
-      return 'buffering';
-    case 'waiting':
-    case 'round_over':
-      return 'disabled';
-  }
+export function getInputMode(cycleRunning: boolean, inputLocked: boolean, isAlive: boolean): InputMode {
+  if (!cycleRunning || !isAlive) return 'disabled';
+  return inputLocked ? 'buffering' : 'planning';
 }
 
 export function choiceFromSelection(
@@ -118,7 +109,7 @@ export class PlanningInputState {
   }
 
   /**
-   * What the next Planning Phase will start with: a Plan set during Resolution wins,
+   * What the next Planning Phase will start with: a Plan set during the Locked Moment wins,
    * otherwise the held keys build it. `null` means Hold.
    */
   public get nextInput(): BufferedInput | null {
@@ -260,10 +251,6 @@ export class PlanningInputState {
       selection: this.selection,
       choice: HOLD,
     };
-  }
-
-  public clearBuffer(): void {
-    this.buffered = null;
   }
 
   /** Clears every Plan. Held keys stay held: they mirror the physical keyboard. */

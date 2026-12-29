@@ -1,236 +1,296 @@
-import { ServerMessage, TIMING_PRESETS } from '@game/shared';
+import { COMBAT_CYCLE_MS, ServerMessage } from '@game/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GameRoom, PlayerTransport } from '../src/room.js';
+
+type CycleStart = Extract<ServerMessage, { type: 'cycle_start' }>;
 
 class MockTransport implements PlayerTransport {
   public readonly readyState = 1;
   public messages: ServerMessage[] = [];
 
+  /** `onSend` runs as each message goes out. */
+  constructor(private readonly onSend?: (msg: ServerMessage) => void) {}
+
   send(data: string): void {
-    this.messages.push(JSON.parse(data) as ServerMessage);
+    const msg = JSON.parse(data) as ServerMessage;
+    this.messages.push(msg);
+    this.onSend?.(msg);
   }
 
   clear(): void {
     this.messages = [];
   }
+
+  get cycleStarts(): CycleStart[] {
+    return this.messages.filter((m) => m.type === 'cycle_start');
+  }
+
+  /** What a combatant did in the Combat Cycle whose outcome arrived last. */
+  lastActionOf(id: string): string | undefined {
+    return this.cycleStarts.at(-1)?.outcome?.scheduledActions?.[id]?.actionId;
+  }
 }
 
-describe('GameRoom Adaptive Early Resolution & RTT-Fair Deadlines', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-12-05T20:00:00Z'));
+/** A Round with Alice at (1,3) and Bob at (5,3), just started. */
+function duel(room = new GameRoom('duel')) {
+  const sockA = new MockTransport();
+  const sockB = new MockTransport();
+  const alice = room.addPlayer(sockA, 'Alice');
+  const bob = room.addPlayer(sockB, 'Bob');
+  room.startRound();
+  sockA.clear();
+  sockB.clear();
+  return { room, sockA, sockB, alice, bob };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe('GameRoom fixed beat', () => {
+  it('resolves every 2000ms when nobody has a Plan', () => {
+    const { room, sockA } = duel();
+
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS - 1);
+    expect(room.cycleNumber).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(room.cycleNumber).toBe(2);
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS);
+    expect(room.cycleNumber).toBe(3);
+    expect(sockA.cycleStarts.map((m) => m.cycleNumber)).toEqual([2, 3]);
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
+  it('never resolves early when everyone has a Plan', () => {
+    const { room, alice, bob } = duel();
+    room.handleLockIn(alice, 1, { combatantId: alice, actionId: 'step', direction: 'E' });
+    room.handleLockIn(bob, 1, { combatantId: bob, actionId: 'step', direction: 'W' });
+
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS - 1);
+    expect(room.cycleNumber).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(room.cycleNumber).toBe(2);
   });
 
-  it('resolves early after minPlanningMs + earlySettleMs once all alive humans commit', () => {
-    const room = new GameRoom('test-early');
-    const sockA = new MockTransport();
-    const sockB = new MockTransport();
+  it('never waits for a lagging player', () => {
+    const { room, alice } = duel();
+    room.recordPlayerRtt(alice, 900);
 
-    const pA = room.addPlayer(sockA, 'Alice');
-    const pB = room.addPlayer(sockB, 'Bob');
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS);
+    expect(room.cycleNumber).toBe(2);
+  });
+
+  it('stays on the beat over many Combat Cycles although every one is handled late', () => {
+    const fakeNow = performance.now.bind(performance);
+    let lateMs = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => fakeNow() + lateMs);
+
+    const startedAt: number[] = [];
+    const room = new GameRoom('late');
+    room.addPlayer(
+      new MockTransport((msg) => {
+        if (msg.type !== 'cycle_start') return;
+        startedAt.push(performance.now());
+        lateMs += 7;
+      }),
+      'Alice'
+    );
+    vi.advanceTimersByTime(100 * COMBAT_CYCLE_MS);
+
+    const [roundStart = 0] = startedAt;
+    const offBeatMs = startedAt.map((t, i) => t - roundStart - i * COMBAT_CYCLE_MS);
+    expect(startedAt.length).toBeGreaterThanOrEqual(100);
+    expect(Math.max(...offBeatMs)).toBeLessThanOrEqual(7);
+  });
+
+  it('resolves a beat once when its timer fires early', () => {
+    const fakeNow = performance.now.bind(performance);
+    let earlyMs = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => fakeNow() - earlyMs);
+    const { room } = duel();
+
+    earlyMs = 0.5;
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS + 100);
+    expect(room.cycleNumber).toBe(2);
+  });
+
+  it('skips missed beats after a long stall instead of resolving them in a burst', () => {
+    const fakeNow = performance.now.bind(performance);
+    let stalledMs = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => fakeNow() + stalledMs);
+    const { room, sockA } = duel();
+
+    stalledMs = 10 * COMBAT_CYCLE_MS + 500;
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS);
+    expect(room.cycleNumber).toBe(2);
+    expect(sockA.cycleStarts.at(-1)?.countdownMs).toBe(1500 - 60);
+
+    vi.advanceTimersByTime(1499);
+    expect(room.cycleNumber).toBe(2);
+    vi.advanceTimersByTime(1);
+    expect(room.cycleNumber).toBe(3);
+  });
+
+  it('starts the beat over when the Round restarts', () => {
+    const { room } = duel();
+    vi.advanceTimersByTime(1500);
     room.startRound();
 
-    sockA.clear();
-    sockB.clear();
-
-    // Both commit very fast (at 100ms and 150ms)
-    vi.advanceTimersByTime(100);
-    room.handleLockIn(pA, { combatantId: pA, actionId: 'step', direction: 'E' });
-
-    vi.advanceTimersByTime(50);
-    room.handleLockIn(pB, { combatantId: pB, actionId: 'step', direction: 'W' });
-
-    // Before minPlanningMs (1000ms), must remain in planning
-    vi.advanceTimersByTime(849); // total elapsed: 999ms
-    expect(room.phase).toBe('planning');
-
-    // Right at 1000ms (minPlanningMs), fires early instead of waiting 2500ms!
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS - 1);
+    expect(room.cycleNumber).toBe(1);
     vi.advanceTimersByTime(1);
-    expect(room.phase).toBe('resolution');
-    expect(sockA.messages.some((m) => m.type === 'resolution_results')).toBe(true);
+    expect(room.cycleNumber).toBe(2);
+  });
+});
+
+describe('GameRoom countdowns', () => {
+  it.each([
+    [20, 1920],
+    [200, 1740],
+    [350, 1590],
+  ])('gives a player at %ims RTT a countdown of %ims', (rttMs, countdownMs) => {
+    const { room, sockA, sockB, alice } = duel();
+    room.recordPlayerRtt(alice, rttMs);
+
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS);
+    expect(sockA.cycleStarts.at(-1)?.countdownMs).toBe(countdownMs);
+    // Nobody else pays for it.
+    expect(sockB.cycleStarts.at(-1)?.countdownMs).toBe(1940);
   });
 
-  it('resets the earlySettleMs grace timer so 2-key combos are not cut off mid-input', () => {
-    const room = new GameRoom('test-combo');
-    const sockA = new MockTransport();
-    const pA = room.addPlayer(sockA, 'Alice');
-    room.addBot(true); // Training dummy
-    room.startRound();
+  it('gives a player who joins mid-cycle what is left of it, and no outcome', () => {
+    const { room, sockA } = duel();
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS + 500);
     sockA.clear();
+    const late = new MockTransport();
+    room.addPlayer(late, 'Late');
 
-    // First key (direction W -> Step N) at 800ms
-    vi.advanceTimersByTime(800);
-    room.handleLockIn(pA, { combatantId: pA, actionId: 'step', direction: 'N' });
-    expect(room.phase).toBe('planning');
+    expect(late.cycleStarts).toEqual([
+      { type: 'cycle_start', cycleNumber: 2, countdownMs: 1500 - 60 },
+    ]);
+    expect(sockA.cycleStarts).toEqual([]);
+  });
+});
 
-    // Second key (K -> Heavy Strike N) arrives 200ms later (at 1000ms)
-    vi.advanceTimersByTime(200);
-    room.handleLockIn(pA, { combatantId: pA, actionId: 'strike_heavy', direction: 'N' });
-    expect(room.phase).toBe('planning');
-
-    // At 1150ms (when old settle timer would have fired), must still wait for 1000 + 350 = 1350ms
-    vi.advanceTimersByTime(349);
-    expect(room.phase).toBe('planning');
-
+describe('GameRoom Plans', () => {
+  it('plays the newest Plan that arrived before it resolves', () => {
+    const { room, sockA, alice } = duel();
+    room.handleLockIn(alice, 1, { combatantId: alice, actionId: 'step', direction: 'N' });
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS - 1);
+    room.handleLockIn(alice, 1, { combatantId: alice, actionId: 'strike_heavy', direction: 'N' });
     vi.advanceTimersByTime(1);
-    expect(room.phase).toBe('resolution');
 
-    const resMsg = sockA.messages.find((m) => m.type === 'resolution_results');
-    expect(resMsg?.type).toBe('resolution_results');
-    if (resMsg?.type === 'resolution_results') {
-      expect(resMsg.results.scheduledActions?.[pA]?.actionId).toBe('strike_heavy');
+    expect(sockA.lastActionOf(alice)).toBe('strike_heavy');
+  });
+
+  it('Holds after a Cancel', () => {
+    const { room, sockA, alice } = duel();
+    room.handleLockIn(alice, 1, { combatantId: alice, actionId: 'step', direction: 'N' });
+    room.handleCancel(alice, 1);
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS);
+
+    expect(sockA.lastActionOf(alice)).toBe('hold');
+  });
+
+  it('drops a Plan for a Combat Cycle it has already resolved', () => {
+    const { room, sockA, alice } = duel();
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS);
+    room.handleLockIn(alice, 1, { combatantId: alice, actionId: 'step', direction: 'N' });
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS);
+
+    expect(sockA.lastActionOf(alice)).toBe('hold');
+  });
+
+  it('drops a Cancel for a Combat Cycle it has already resolved', () => {
+    const { room, sockA, alice } = duel();
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS);
+    room.handleLockIn(alice, 2, { combatantId: alice, actionId: 'step', direction: 'N' });
+    room.handleCancel(alice, 1);
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS);
+
+    expect(sockA.lastActionOf(alice)).toBe('step');
+  });
+
+  it('moves a Warrior one tile per Combat Cycle when each one starts with a Step', () => {
+    const { room, alice } = duel();
+    for (const [cycle, x] of [[1, 2], [2, 3]] as const) {
+      room.handleLockIn(alice, cycle, { combatantId: alice, actionId: 'step', direction: 'E' });
+      vi.advanceTimersByTime(COMBAT_CYCLE_MS);
+      expect(room.getGameState().combatants[alice]?.position).toEqual({ x, y: 3 });
     }
   });
+});
 
-  it('aborts early resolution when a player sends cancel_action', () => {
-    const room = new GameRoom('test-cancel');
-    const sockA = new MockTransport();
-    const sockB = new MockTransport();
-
-    const pA = room.addPlayer(sockA, 'Alice');
-    const pB = room.addPlayer(sockB, 'Bob');
+describe('GameRoom outcomes', () => {
+  it('opens a Round without an outcome, after the state it starts from', () => {
+    const { room, sockA } = duel();
     room.startRound();
 
-    vi.advanceTimersByTime(200);
-    room.handleLockIn(pA, { combatantId: pA, actionId: 'step', direction: 'E' });
-    room.handleLockIn(pB, { combatantId: pB, actionId: 'step', direction: 'W' });
-
-    // Alice cancels at 300ms
-    vi.advanceTimersByTime(100);
-    room.handleCancel(pA);
-
-    // Advance past minPlanningMs + earlySettleMs (1500ms total): must still be planning!
-    vi.advanceTimersByTime(1200);
-    expect(room.phase).toBe('planning');
-
-    // Once Alice re-commits at 1500ms, fires 350ms later at 1850ms
-    room.handleLockIn(pA, { combatantId: pA, actionId: 'block', direction: 'E' });
-    vi.advanceTimersByTime(350);
-    expect(room.phase).toBe('resolution');
+    expect(sockA.messages.map((m) => m.type)).toEqual(['state_sync', 'cycle_start']);
+    expect(sockA.cycleStarts[0]).not.toHaveProperty('outcome');
   });
 
-  it('enforces per-player RTT-fair deadlines between low-ping Denmark and high-ping India players', () => {
-    const room = new GameRoom('test-rtt');
-    const sockDK = new MockTransport();
-    const sockIN = new MockTransport();
+  it('sends the outcome and the next Combat Cycle in one message, and nothing else', () => {
+    const { sockA } = duel();
+    vi.advanceTimersByTime(COMBAT_CYCLE_MS);
 
-    const dk = room.addPlayer(sockDK, 'Denmark');
-    const india = room.addPlayer(sockIN, 'India');
-
-    room.recordPlayerRtt(dk, 20);
-    room.recordPlayerRtt(india, 200);
-    room.startRound();
-
-    sockDK.clear();
-    sockIN.clear();
-
-    const maxPlan = TIMING_PRESETS.normal.maxPlanningMs; // 2500ms
-
-    // At 2650ms (maxPlanningMs + 150ms):
-    // DK grace = 20 + 60 = 80ms -> deadline 2580ms (EXPIRED)
-    // IN grace = 200 + 60 = 260ms -> deadline 2760ms (STILL VALID)
-    vi.advanceTimersByTime(maxPlan + 150);
-    expect(room.phase).toBe('planning');
-
-    room.handleLockIn(dk, { combatantId: dk, actionId: 'strike_heavy', direction: 'E' });
-
-    vi.advanceTimersByTime(40); // 2690ms
-    room.handleLockIn(india, { combatantId: india, actionId: 'strike_fast', direction: 'W' });
-
-    // Advance past IN's deadline (2760ms) -> resolution fires
-    vi.advanceTimersByTime(70);
-    expect(room.phase).toBe('resolution');
-
-    const resMsg = sockIN.messages.find((m) => m.type === 'resolution_results');
-    expect(resMsg?.type).toBe('resolution_results');
-    if (resMsg?.type === 'resolution_results') {
-      // DK's late packet was rejected so DK Holds; IN's packet was accepted
-      expect(resMsg.results.scheduledActions?.[dk]?.actionId).toBe('hold');
-      expect(resMsg.results.scheduledActions?.[india]?.actionId).toBe('strike_fast');
-    }
+    expect(sockA.messages).toEqual([
+      {
+        type: 'cycle_start',
+        cycleNumber: 2,
+        countdownMs: 1940,
+        outcome: expect.objectContaining({ cycleNumber: 1 }),
+      },
+    ]);
   });
 
-  it('does not broadcast state_sync at t=0 of resolution (no outcome spoilers)', () => {
-    const room = new GameRoom('test-no-spoiler');
-    const sockA = new MockTransport();
-    const pA = room.addPlayer(sockA, 'Alice');
-    room.addBot(true);
-    room.startRound();
-
-    sockA.clear();
-
-    vi.advanceTimersByTime(100);
-    room.handleLockIn(pA, { combatantId: pA, actionId: 'strike_fast', direction: 'E' });
-    vi.advanceTimersByTime(900); // fires at 1000ms
-
-    expect(room.phase).toBe('resolution');
-    const typesDuringRes = sockA.messages.map((m) => m.type);
-    expect(typesDuringRes).toContain('phase_change');
-    expect(typesDuringRes).toContain('resolution_results');
-    expect(typesDuringRes).not.toContain('state_sync');
-
-    // Only after resolutionMs (1300ms) does the next Planning Phase + state_sync arrive
-    vi.advanceTimersByTime(TIMING_PRESETS.normal.resolutionMs);
-    expect(room.phase).toBe('planning');
-    expect(sockA.messages.some((m) => m.type === 'state_sync')).toBe(true);
-  });
-
-  it('supports blitz timing preset and spawns up to 12 combatants without overlapping tiles', () => {
-    const room = new GameRoom('test-scale');
+  it('ends a won Round with its last outcome and starts no other Combat Cycle', () => {
+    const room = new GameRoom('win');
     const sock = new MockTransport();
-    room.addPlayer(sock, 'Host');
+    const alice = room.addPlayer(sock, 'Alice');
+    const dummy = room.addBot(true, alice);
+    room.startRound();
+
+    // Three Heavy Strikes of 35 defeat a Training Dummy with 100 HP.
+    for (const cycle of [1, 2, 3]) {
+      sock.clear();
+      room.handleLockIn(alice, cycle, { combatantId: alice, actionId: 'strike_heavy', direction: 'E' });
+      vi.advanceTimersByTime(COMBAT_CYCLE_MS);
+    }
+
+    expect(room.phase).toBe('round_over');
+    expect(sock.messages).toEqual([
+      {
+        type: 'round_over',
+        outcome: expect.objectContaining({ cycleNumber: 3, winnerId: alice }),
+      },
+    ]);
+    const [last] = sock.messages;
+    expect(last?.type === 'round_over' && last.outcome.events).toContainEqual(
+      expect.objectContaining({ type: 'combatant_defeat', targetId: dummy })
+    );
+
+    vi.advanceTimersByTime(5 * COMBAT_CYCLE_MS);
+    expect(sock.messages).toHaveLength(1);
+  });
+});
+
+describe('GameRoom spawns', () => {
+  it('spawns up to 12 combatants without overlapping tiles', () => {
+    const room = new GameRoom('test-scale');
+    room.addPlayer(new MockTransport(), 'Host');
     for (let i = 0; i < 11; i++) {
       room.addBot(false);
     }
-
-    room.setTimingPreset('blitz');
-    expect(room.timing.maxPlanningMs).toBe(1200);
-    expect(room.timing.resolutionMs).toBe(1100);
-
     room.startRound();
-    const state = room.getGameState();
-    const combatants = Object.values(state.combatants);
+
+    const combatants = Object.values(room.getGameState().combatants);
     expect(combatants).toHaveLength(12);
-
-    const occupied = new Set(combatants.map((c) => `${c.position.x},${c.position.y}`));
-    expect(occupied.size).toBe(12);
-    expect(state.timingConfig?.preset).toBe('blitz');
-  });
-
-  it('commits consecutive-cycle Steps cleanly when a flushed buffer locks in at Combat Cycle 2 t=0', () => {
-    const room = new GameRoom('test-consecutive');
-    const sockA = new MockTransport();
-    const pA = room.addPlayer(sockA, 'Alice');
-    room.startRound();
-
-    expect(room.cycleNumber).toBe(1);
-    expect(room.getGameState().combatants[pA]?.position).toEqual({ x: 1, y: 3 });
-
-    // Combat Cycle 1: lock in Step E
-    room.handleLockIn(pA, { combatantId: pA, actionId: 'step', direction: 'E' });
-    vi.advanceTimersByTime(TIMING_PRESETS.normal.minPlanningMs);
-    expect(room.phase).toBe('resolution');
-
-    // Finish Combat Cycle 1 Resolution -> Combat Cycle 2 Planning starts
-    vi.advanceTimersByTime(TIMING_PRESETS.normal.resolutionMs);
-    expect(room.phase).toBe('planning');
-    expect(room.cycleNumber).toBe(2);
-    expect(room.getGameState().combatants[pA]?.position).toEqual({ x: 2, y: 3 });
-
-    // Client flushes buffered Step E at t=0ms of Combat Cycle 2 Planning
-    room.handleLockIn(pA, { combatantId: pA, actionId: 'step', direction: 'E' });
-    vi.advanceTimersByTime(TIMING_PRESETS.normal.minPlanningMs);
-    expect(room.phase).toBe('resolution');
-
-    // Finish Combat Cycle 2 Resolution -> character advanced to (3, 3) without skipping a cycle
-    vi.advanceTimersByTime(TIMING_PRESETS.normal.resolutionMs);
-    expect(room.phase).toBe('planning');
-    expect(room.cycleNumber).toBe(3);
-    expect(room.getGameState().combatants[pA]?.position).toEqual({ x: 3, y: 3 });
+    expect(new Set(combatants.map((c) => `${c.position.x},${c.position.y}`)).size).toBe(12);
   });
 });
 

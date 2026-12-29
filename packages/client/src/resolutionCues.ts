@@ -1,3 +1,4 @@
+import { COMBAT_CYCLE_MS } from '@game/shared';
 import type {
   CombatCycleResult,
   Combatant,
@@ -6,9 +7,6 @@ import type {
   ResolutionEvent,
 } from '@game/shared';
 import { OutcomeCallout, outcomeCallouts } from './outcomeCallouts.js';
-
-/** One Combat Cycle: 4 beats of the 120 BPM Soundtrack (ADR 0010). Playback never runs past it. */
-export const COMBAT_CYCLE_MS = 2000;
 
 /** How long before a Step lands its slide starts. */
 const STEP_LEAD_MS = 170;
@@ -90,6 +88,7 @@ const KIND_ORDER: Record<ResolutionCue['kind'], number> = {
   settle: 7,
 };
 
+/** Playback never runs past its Combat Cycle. */
 function clampToCycle(ms: number): number {
   return Math.min(COMBAT_CYCLE_MS, Math.max(0, ms));
 }
