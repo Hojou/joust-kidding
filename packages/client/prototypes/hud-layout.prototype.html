@@ -5,7 +5,7 @@
 <title>PROTOTYPE · What does the in-match HUD keep, and where? (#64)</title>
 <!--
   PROTOTYPE, throwaway. For "What does the in-match HUD keep, and where?" (Hojou/joust-kidding #64).
-  Plan: three HUD layouts (A, B, C) plus a rough copy of today's HUD on main (0), switchable with ?variant= and the
+  Plan: three HUD layouts (A, B, C), a mix of A and C (D), plus a rough copy of today's HUD on main (0), switchable with ?variant= and the
   floating bar at the bottom (or the ← → keys). Every layout plays the same scripted Combat Cycles on a stand-in Map
   (not the real renderer or resolution). WASD / U I O / Space set your Plan for real, so the Plan display, the one
   timer and the Locked Moment can be felt. Not game code.
@@ -155,6 +155,7 @@
   .a-hp .top b { color:#93c5fd; }
   .a-hp .top span { font-size:20px; font-weight:900; color:#22c55e; }
   .a-hp.low .top span { color:#ef4444; }
+  .a-hp.dead .top span { color:#64748b; }
   .a-hp .bar { height:14px; }
   .a-slots { display:flex; gap:8px; }
   .a-slots.dim, .c-dock.dim .slot, .b-dock.dim { opacity:.3; }
@@ -209,6 +210,17 @@
   .b-dock { display:flex; gap:8px; background:rgba(15,23,42,.92); border:1px solid rgba(255,255,255,.12); border-radius:18px; padding:9px 12px; }
   .oh-b { font-size:11px; font-weight:700; color:#e2e8f0; text-shadow:0 1px 2px #000; }
   .oh-b.dead { color:#64748b; }
+
+  /* ---------- D · Cockpit, dock as Plan (A + C) ---------- */
+  .c-dock.d-dock { padding-top:20px; gap:10px; }
+  .c-dock.d-dock .edge { height:11px; }
+  .d-dock .slot { width:128px; padding-inline:4px; } /* fixed, so Stagger appearing never moves a slot */
+  .d-dock .slot:nth-of-type(5) { width:214px; }
+  .d-dock .slot:nth-of-type(4) { width:172px; }
+  .d-dock .slot.c-hold { width:76px; min-width:0; }
+  .d-dock .edge i { position:absolute; top:0; bottom:0; width:2px; background:rgba(11,16,32,.9); }
+  .d-dock .a-hp { padding-left:4px; }
+  .slot .arr.nextArr { right:auto; left:6px; color:#fbbf24; }
 
   /* ---------- C · Map first ---------- */
   .c-bottom { position:absolute; left:0; right:0; bottom:16px; display:flex; flex-direction:column; align-items:center; gap:10px; }
@@ -268,9 +280,10 @@
     </div>
 
     <div class="card rec">
-      <h2>Recommendation: A · Cockpit</h2>
+      <h2>Recommendation: D · Cockpit, dock as Plan</h2>
       <ul>
-        <li>In a 2s Combat Cycle you read the outcome and set the next Plan in the same moment. A puts the callouts, your HP, the Speeds, the Plan and its one timer in one band at the bottom, so you never look to the top of the screen.</li>
+        <li>In a 2s Combat Cycle you read the outcome and set the next Plan in the same moment. One band at the bottom holds the callouts, your HP, the Speeds, the Plan and its one timer, so you never look to the top of the screen.</li>
+        <li>Unlike A, the Plan shows once: the lit slot is the Plan, with no text repeating it.</li>
         <li>DEFEATED is your outcome, so it goes where your outcomes go: the callout spot.</li>
         <li>The Map stays clear and the top stays empty for later things such as a shard count.</li>
         <li>With no roster, nothing on screen gives away a hidden fighter once fog of war arrives. Others' HP shows over them.</li>
@@ -287,9 +300,9 @@
     <div class="card">
       <h2>Questions</h2>
       <ol>
-        <li>Go with A, or take something from B or C (for example C's dock as the Plan display, with no Plan text)?</li>
+        <li>Go with D (A with C's dock as the Plan display), or keep A's separate Plan text and timer?</li>
         <li>Drop the roster, so other fighters' HP shows only over them?</li>
-        <li>Dev controls behind <kbd>`</kbd> on the play screen (A), or off it entirely (C)?</li>
+        <li>Dev controls behind <kbd>`</kbd> on the play screen (A, D), or off it entirely (C)?</li>
         <li>Show your Stagger by adding it to the dock's Speeds ("0.20s +0.15")?</li>
       </ol>
     </div>
@@ -456,7 +469,7 @@ window.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const k = ev.key.toLowerCase();
   if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') { ev.preventDefault(); stepVariant(ev.key === 'ArrowLeft' ? -1 : 1); return; }
-  if (ev.key === '`' || ev.code === 'Backquote') { if (G.variant === 'A') { G.devOpen = !G.devOpen; render(); } return; }
+  if (ev.key === '`' || ev.code === 'Backquote') { if ('AD'.includes(G.variant)) { G.devOpen = !G.devOpen; render(); } return; }
   if (ev.repeat) return;
   if (KEY_DIR[k]) { G.held.add(k); setPlan((p) => { p.d = KEY_DIR[k]; if (p.a === 'hold') p.a = 'step'; }); }
   else if (KEY_ACT[k]) { G.held.add(k); setPlan((p) => { p.a = p.a === KEY_ACT[k] ? 'step' : KEY_ACT[k]; if (!p.d) p.d = me().face; }); }
@@ -518,13 +531,13 @@ function slotsHtml(o = {}) {
     const stag = o.stagger && st > 0 && a.stagger ? ` <span class="stg">+${st.toFixed(2)}</span>` : '';
     const detail = `Speed ${a.speed.toFixed(2)}s${stag}` + (a.dmg ? ` • ${a.dmg} DMG` : '') + (a.breaks ? ' • Breaks Block' : '');
     const key = o.todayKeys ? { step:'WASD • Default', fast:'U • [X]', heavy:'I • [Y]', block:'O • [B]' }[k] : a.key;
-    const arrow = o.arrow && sel && p.d ? `<span class="arr">${ARROW[p.d]}</span>` : '';
+    const arrow = (o.arrow && sel && p.d ? `<span class="arr">${ARROW[p.d]}</span>` : '') + (o.nextArrow && ghost && G.next.d ? `<span class="arr nextArr">${ARROW[G.next.d]}</span>` : '');
     return `<div class="slot ${sel ? 'sel' : ''} ${ghost ? 'ghost' : ''}" style="--ac:${a.col}"><span class="key">${key}</span><span class="nm">${a.icon} ${a.name}</span><span class="sp">${detail}</span>${arrow}</div>`;
   }).join('');
 }
 function renderCallouts() {
   const list = G.callouts.map(([w, c, d]) => `<div class="co ${c}">${w}${d ? ' ' + d : ''}</div>`);
-  if (G.variant === 'A' && !me().alive) list.push('<div class="co red big">DEFEATED</div>');
+  if ('AD'.includes(G.variant) && !me().alive) list.push('<div class="co red big">DEFEATED</div>');
   coNode.innerHTML = list.join('');
 }
 const hpCls = (f) => !f.alive ? 'dead' : f.hp <= 35 ? 'low' : '';
@@ -534,6 +547,7 @@ function roundBanner() {
   const w = G.F[G.over.winner];
   return `<div class="roundBanner"><b>ROUND OVER</b><span>${w.id === 'you' ? 'You win the Round' : w.name + ' wins the Round'} · next Round in a moment</span></div>`;
 }
+const devDrawer = () => `<div class="devdrawer click"><b>DEV</b><button class="gbtn" data-dev="dummy">+ Training Dummy</button><button class="gbtn" data-dev="bot">+ Sparring Bot</button><button class="gbtn" data-dev="restart">Restart Round</button><span>RTT ${G.rtt}ms</span></div>`;
 const others = () => Object.values(G.F).filter((f) => f.id !== 'you');
 
 /* =====================================================================================
@@ -559,12 +573,12 @@ const VARIANTS = {
       return `
         <div data-slot="toast"></div>
         <div class="devhint">\` dev</div>
-        ${G.devOpen ? `<div class="devdrawer click"><b>DEV</b><button class="gbtn" data-dev="dummy">+ Training Dummy</button><button class="gbtn" data-dev="bot">+ Sparring Bot</button><button class="gbtn" data-dev="restart">Restart Round</button><span>RTT ${G.rtt}ms</span></div>` : ''}
+        ${G.devOpen ? devDrawer() : ''}
         ${roundBanner()}
         <div class="a-bottom">
           <div data-slot="co"></div>
           <div class="a-dock">
-            <div class="a-hp ${lowHealth() ? 'low' : ''}"><div class="top"><b>You</b><span>${m.hp}</span></div><div class="bar"><div class="${hpCls(m)}" style="width:${m.hp}%"></div></div></div>
+            <div class="a-hp ${dead ? 'dead' : lowHealth() ? 'low' : ''}"><div class="top"><b>You</b><span>${m.hp}</span></div><div class="bar"><div class="${hpCls(m)}" style="width:${m.hp}%"></div></div></div>
             <div class="a-slots ${dead ? 'dim' : ''}">${slotsHtml({ stagger:true })}</div>
             <div class="a-plan ${locked || dead ? 'locked' : ''}">
               <div class="what">${what}</div>
@@ -657,6 +671,40 @@ const VARIANTS = {
     },
   },
 
+  D: {
+    name:'D · Cockpit, dock as Plan (A + C)',
+    notes:[
+      '<b>A\'s band at the bottom:</b> Outcome Callouts, then one dock row of your HP | Actions with Speed | Hold.',
+      '<b>C\'s dock as the Plan display:</b> the lit slot and its arrow are your Plan, so there is no Plan text to read as well. Hold is a slot like the rest.',
+      '<b>One timer</b> along the dock\'s top edge, with 4 beats; the hatched end is your Locked Moment.',
+      '<b>In the Locked Moment</b> the lit slot dims. What you press gets a dashed amber outline and an amber arrow: that is your next Plan.',
+      '<b>DEFEATED</b> appears in the callout spot, and the dock fades.',
+      '<b>Overhead:</b> a name, ⏳ when Staggered, and a thin HP bar on the others. Yours is only in the dock.',
+      '<b>Ticker and roster gone;</b> joining or leaving is a toast. <b>Dev controls and RTT</b> sit in a drawer behind <kbd>`</kbd>.',
+      '<b>Stagger</b> is added to the dock\'s Speeds in red. <b>Low health</b>: the bar turns red, with no words.',
+    ],
+    html() {
+      const m = me(), locked = isLocked(), dead = !m.alive;
+      const lockW = (G.rtt + MARGIN) / CYCLE * 100;
+      const nextHold = locked && G.next?.a === 'hold';
+      return `
+        <div data-slot="toast"></div>
+        <div class="devhint">\` dev</div>
+        ${G.devOpen ? devDrawer() : ''}
+        ${roundBanner()}
+        <div class="a-bottom">
+          <div data-slot="co"></div>
+          <div class="c-dock d-dock ${locked ? 'locked' : ''} ${dead ? 'dim' : ''}">
+            <div class="edge">${dead || G.over ? '' : `<div class="lock" style="width:${lockW}%"></div><div class="fill" data-t="drain"></div><i style="left:25%"></i><i style="left:50%"></i><i style="left:75%"></i>`}</div>
+            <div class="a-hp ${dead ? 'dead' : lowHealth() ? 'low' : ''}"><div class="top"><b>You</b><span>${m.hp}</span></div><div class="bar"><div class="${hpCls(m)}" style="width:${m.hp}%"></div></div></div>
+            ${slotsHtml({ stagger:true, arrow:true, ghost:true, nextArrow:true })}
+            <div class="slot c-hold ${m.alive && !G.over && G.plan.a === 'hold' ? 'sel' : ''} ${nextHold ? 'ghost' : ''}" style="--ac:#94a3b8"><span class="key">Space</span>✋ Hold</div>
+          </div>
+        </div>`;
+    },
+    overhead(f) { return f.id === 'you' && f.alive ? `<div class="oh-a">You${f.st > 0 ? ' ⏳' : ''}</div>` : VARIANTS.A.overhead(f); },
+  },
+
   0: {
     name:'0 · Today (main, roughly)',
     notes:[
@@ -728,23 +776,23 @@ const VARIANTS = {
     },
   },
 };
-const ORDER = ['A', 'B', 'C', '0'];
+const ORDER = ['D', 'A', 'B', 'C', '0'];
 
 /* Side-by-side table */
 const CMP = [
-  ['Your HP', 'top-left card + status text', 'in the dock, left', 'big bar top-left', 'over your Warrior'],
-  ['Others\' HP', 'roster + overhead label', 'overhead bar', 'bars top-right', 'overhead bar'],
-  ['Timer', 'two: top bar + centre card', 'one, in the Plan display', 'one, top centre + beat pips', 'one, the dock\'s top edge'],
-  ['Plan', 'badge at the dock\'s end, text over you', 'text beside the dock', 'text top centre', 'the lit dock slot + arrow'],
-  ['DEFEATED', 'badge + overhead label + 1.8s note', 'callout spot; dock greys', 'banner across the Map', 'over your Warrior'],
-  ['Overhead Action names', 'yes, 0.7–1.95s', 'gone', 'gone', 'icons over others only'],
-  ['Ticker', 'cycle lines, moves, defeats', 'gone; joins as a toast', 'quiet match log', 'gone'],
-  ['Dev controls', 'top right, full weight', 'drawer behind `', '⚙ menu', 'off the play screen'],
-  ['Stagger', 'decimal in your name', '+ on dock Speeds, ⏳ over others', 'chip under HP bars', '⏳ overhead + dock Speeds'],
-  ['Low health', 'vignette, RETREAT! banner, text', 'red bar only', 'red bar + vignette', 'vignette'],
+  ['Your HP', 'top-left card + status text', 'in the dock, left', 'big bar top-left', 'over your Warrior', 'in the dock, left'],
+  ['Others\' HP', 'roster + overhead label', 'overhead bar', 'bars top-right', 'overhead bar', 'overhead bar'],
+  ['Timer', 'two: top bar + centre card', 'one, in the Plan display', 'one, top centre + beat pips', 'one, the dock\'s top edge', 'one, the dock\'s top edge + beats'],
+  ['Plan', 'badge at the dock\'s end, text over you', 'text beside the dock', 'text top centre', 'the lit dock slot + arrow', 'the lit dock slot + arrow'],
+  ['DEFEATED', 'badge + overhead label + 1.8s note', 'callout spot; dock greys', 'banner across the Map', 'over your Warrior', 'callout spot; dock fades'],
+  ['Overhead Action names', 'yes, 0.7–1.95s', 'gone', 'gone', 'icons over others only', 'gone'],
+  ['Ticker', 'cycle lines, moves, defeats', 'gone; joins as a toast', 'quiet match log', 'gone', 'gone; joins as a toast'],
+  ['Dev controls', 'top right, full weight', 'drawer behind `', '⚙ menu', 'off the play screen', 'drawer behind `'],
+  ['Stagger', 'decimal in your name', '+ on dock Speeds, ⏳ over others', 'chip under HP bars', '⏳ overhead + dock Speeds', '+ on dock Speeds, ⏳ over others'],
+  ['Low health', 'vignette, RETREAT! banner, text', 'red bar only', 'red bar + vignette', 'vignette', 'red bar only'],
 ];
 function renderCmp() {
-  const cols = ['0', 'A', 'B', 'C'];
+  const cols = ['0', 'A', 'B', 'C', 'D'];
   const cur = cols.indexOf(G.variant);
   const head = `<thead><tr><th></th>${cols.map((c, i) => `<th class="${i === cur ? 'cur' : ''}">${c}</th>`).join('')}</tr></thead>`;
   const body = CMP.map(([k, ...v]) => `<tr><th>${k}</th>${v.map((x, i) => `<td class="${i === cur ? 'cur' : ''}">${x}</td>`).join('')}</tr>`).join('');
@@ -888,11 +936,11 @@ function loop(now) {
  * Page: variant switcher, controls, scaling.
  * ===================================================================================== */
 function setVariant(v, push = true) {
-  G.variant = VARIANTS[v] ? v : 'A';
+  G.variant = VARIANTS[v] ? v : 'D';
   G.devOpen = false;
   const V = VARIANTS[G.variant];
   document.getElementById('vLbl').textContent = V.name;
-  document.getElementById('vName').textContent = V.name + (G.variant === 'A' ? ' (recommended)' : '');
+  document.getElementById('vName').textContent = V.name + (G.variant === 'D' ? ' (recommended)' : '');
   document.getElementById('vNotes').innerHTML = V.notes.map((n) => `<li>${n}</li>`).join('');
   document.getElementById('devSide').style.display = G.variant === 'C' ? '' : 'none';
   if (push) { const u = new URL(location.href); u.searchParams.set('variant', G.variant); history.replaceState(null, '', u); }
@@ -930,12 +978,19 @@ if (SCENARIOS[params.get('scen')]) G.scen = params.get('scen');
 if (params.get('rtt')) G.rtt = Number(params.get('rtt'));
 resetScenario();
 G.t = CYCLE - 1;
-setVariant(params.get('variant') || 'A', false);
+setVariant(params.get('variant') || 'D', false);
 document.getElementById('scenDesc').textContent = SCENARIOS[G.scen].desc;
 document.getElementById('scenBtns').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === G.scen));
 document.getElementById('rttBtns').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === String(G.rtt)));
+// ?plan=heavy,E and ?next=step,N preset the Plan and the next Plan, after ?at.
 // ?at=<ms> fast-forwards the script (for sharing a moment); ?pause=1 freezes it there.
 for (let left = Number(params.get('at') || 0); left > 0; left -= 10) stepSim(Math.min(10, left));
+for (const k of ['plan', 'next']) {
+  if (!params.get(k)) continue;
+  const [a, d] = params.get(k).split(',');
+  G[k] = { a, d:d || null };
+}
+render();
 if (params.get('pause')) { G.paused = true; document.getElementById('pauseBtn').textContent = 'Play'; }
 fit();
 requestAnimationFrame(loop);
