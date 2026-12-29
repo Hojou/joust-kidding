@@ -113,12 +113,12 @@ describe('outcomeCallouts: their strike on you', () => {
     expect(outcomeCallouts(result(events), ME)).toEqual([{ word: 'COUNTER', colour: 'green', damage: 15 }]);
   });
 
-  it('their Heavy Strike breaks your Block: STAGGERED n red', () => {
+  it('their Heavy Strike breaks your Block: GUARD BROKEN n red', () => {
     const events: ResolutionEvent[] = [
       { speedTimestamp: 0.1, type: 'block_guard', actorId: ME, message: '' },
       { speedTimestamp: 0.5, type: 'strike_guard_break', actorId: 'foe', targetId: ME, damage: 35, message: '' },
     ];
-    expect(outcomeCallouts(result(events), ME)).toEqual([{ word: 'STAGGERED', colour: 'red', damage: 35 }]);
+    expect(outcomeCallouts(result(events), ME)).toEqual([{ word: 'GUARD BROKEN', colour: 'red', damage: 35 }]);
   });
 });
 

@@ -8,7 +8,7 @@ export type OutcomeCalloutWord =
   | 'COUNTERED'
   | 'WHIFF'
   | 'CLASH'
-  | 'STAGGERED'
+  | 'GUARD BROKEN'
   | 'BOUNCE';
 
 /** From the local player's point of view: green is good for them, red bad, grey neutral. */
@@ -76,7 +76,7 @@ export function outcomeCallouts(
         }
         break;
       case 'strike_guard_break':
-        callouts.push(mine ? callout('HIT', 'green', e.damage) : callout('STAGGERED', 'red', e.damage));
+        callouts.push(mine ? callout('HIT', 'green', e.damage) : callout('GUARD BROKEN', 'red', e.damage));
         break;
       case 'strike_blocked':
         callouts.push(callout('BLOCKED', mine ? 'red' : 'green'));
