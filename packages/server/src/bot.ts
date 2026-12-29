@@ -5,6 +5,7 @@ import {
   manhattanDistance,
   QueuedAction,
 } from '@game/shared';
+import { Random } from './random.js';
 
 const DIRECTIONS: Direction[] = ['N', 'S', 'E', 'W'];
 
@@ -14,7 +15,8 @@ const DIRECTIONS: Direction[] = ['N', 'S', 'E', 'W'];
  */
 export function decideBotAction(
   bot: Combatant,
-  allCombatants: Record<string, Combatant>
+  allCombatants: Record<string, Combatant>,
+  random: Random
 ): QueuedAction {
   const enemies = Object.values(allCombatants).filter(
     (c) => c.isAlive && c.id !== bot.id
@@ -37,7 +39,7 @@ export function decideBotAction(
   // If directly adjacent, mindgame between strike_fast, strike_heavy, and block
   const targetDir = getDirectionBetween(bot.position, nearestEnemy.position);
   if (targetDir) {
-    const roll = Math.random();
+    const roll = random();
     if (roll < 0.40) {
       return { combatantId: bot.id, actionId: 'strike_fast', direction: targetDir };
     } else if (roll < 0.70) {
@@ -59,7 +61,7 @@ export function decideBotAction(
   if (dy < 0) validDirs.push('N');
 
   const candidates = validDirs.length > 0 ? validDirs : DIRECTIONS;
-  const chosenDir = candidates[Math.floor(Math.random() * candidates.length)] ?? 'N';
+  const chosenDir = candidates[Math.floor(random() * candidates.length)] ?? 'N';
 
   return { combatantId: bot.id, actionId: 'step', direction: chosenDir };
 }
