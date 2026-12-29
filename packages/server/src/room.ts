@@ -19,6 +19,8 @@ import {
   WARRIOR_CLASS,
 } from '@game/shared';
 import { decideBotAction } from './bot.js';
+import { Clock, realClock } from './clock.js';
+import { Random } from './random.js';
 
 export interface PlayerTransport {
   readonly readyState: number;
@@ -59,14 +61,20 @@ export class GameRoom {
   /** The Warrior who asked for each Training Dummy, so it stands next to them. */
   private dummyRequesters: Map<string, string> = new Map();
 
-  /** When the current Combat Cycle resolves, on the `performance.now()` clock. */
+  private readonly clock: Clock;
+  private readonly random: Random;
+
+  /** When the current Combat Cycle resolves, on the room's clock. */
   private resolveAt = 0;
-  private resolveTimeout: NodeJS.Timeout | null = null;
+  private cancelResolve: (() => void) | null = null;
 
   private winnerId: string | undefined = undefined;
 
-  constructor(roomCode: string) {
+  /** Runs on real time and real randomness unless told otherwise. */
+  constructor(roomCode: string, options: { clock?: Clock; random?: Random } = {}) {
     this.roomCode = roomCode;
+    this.clock = options.clock ?? realClock;
+    this.random = options.random ?? Math.random;
   }
 
   private findFreeSpawn(
@@ -123,7 +131,7 @@ export class GameRoom {
   }
 
   public addPlayer(socket: PlayerTransport, playerName: string): string {
-    const playerId = `player_${Math.random().toString(36).substring(2, 7)}`;
+    const playerId = `player_${this.random().toString(36).substring(2, 7)}`;
     this.playerSockets.set(playerId, socket);
 
     const occupied = new Set(
@@ -168,7 +176,7 @@ export class GameRoom {
 
   /** `requesterId` is the Warrior who asked; a Training Dummy is placed next to them. */
   public addBot(isDummy = false, requesterId?: string): string {
-    const botId = `bot_${Math.random().toString(36).substring(2, 7)}`;
+    const botId = `bot_${this.random().toString(36).substring(2, 7)}`;
     const botNum = Object.values(this.combatants).filter((c) => c.isBot).length + 1;
 
     const occupied = new Set(
@@ -308,7 +316,7 @@ export class GameRoom {
       bot.id,
       bot.isDummy
         ? { combatantId: bot.id, actionId: 'hold' }
-        : decideBotAction(bot, this.combatants)
+        : decideBotAction(bot, this.combatants, this.random)
     );
   }
 
@@ -356,7 +364,7 @@ export class GameRoom {
     }
 
     this.syncState();
-    this.startCycle(performance.now());
+    this.startCycle(this.clock.now());
   }
 
   /**
@@ -374,10 +382,10 @@ export class GameRoom {
 
     // After a stall of whole Combat Cycles (e.g. the machine slept), skip the missed ones
     // instead of resolving them in a burst nobody can plan for.
-    const now = performance.now();
+    const now = this.clock.now();
     const missedCycles = Math.max(0, Math.floor((now - dueAt) / COMBAT_CYCLE_MS));
     this.resolveAt = dueAt + (missedCycles + 1) * COMBAT_CYCLE_MS;
-    this.resolveTimeout = setTimeout(() => this.resolveCycle(), this.resolveAt - now);
+    this.cancelResolve = this.clock.runAt(this.resolveAt, () => this.resolveCycle());
 
     for (const [playerId, socket] of this.playerSockets) {
       this.sendCycleStart(playerId, socket, outcome);
@@ -390,7 +398,7 @@ export class GameRoom {
     this.send(socket, {
       type: 'cycle_start',
       cycleNumber: this.cycleNumber,
-      countdownMs: planningCountdownMs(this.resolveAt - performance.now(), rttMs),
+      countdownMs: planningCountdownMs(this.resolveAt - this.clock.now(), rttMs),
       outcome,
     });
   }
@@ -426,10 +434,8 @@ export class GameRoom {
   }
 
   private stopCycles() {
-    if (this.resolveTimeout) {
-      clearTimeout(this.resolveTimeout);
-      this.resolveTimeout = null;
-    }
+    this.cancelResolve?.();
+    this.cancelResolve = null;
   }
 
   public getGameState(): GameState {
