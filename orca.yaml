@@ -1,0 +1,6 @@
+# Orca runs this in every new worktree: https://orca.dev/docs/model/orca-yaml
+scripts:
+  setup: |
+    npm ci
+# Without this the agent starts during the install and sees a half-filled node_modules.
+setupAgentStartupPolicy: wait-for-setup

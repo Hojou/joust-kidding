@@ -22,7 +22,7 @@ Before making or changing a model, picture, map, camera or light, read `docs/sty
 
 ## Starting in a worktree
 
-Each worktree starts without `node_modules` and may branch from a stale base. Before changing code:
+A worktree can lack `node_modules` (Orca installs them through `orca.yaml`, other tools do not) and may branch from a stale base. Before changing code:
 
 1. `git fetch origin`, then `git merge-base --is-ancestor origin/main HEAD`. If it fails, merge `origin/main` first.
 2. If `node_modules` is missing, run `npm ci`. Run TypeScript through `npm run typecheck`; `npx tsc` without dependencies installs an unrelated npm package named `tsc`.
