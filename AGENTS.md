@@ -16,6 +16,10 @@ Default vocabulary: needs-triage, needs-info, ready-for-agent, ready-for-human, 
 
 Single-context: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+## Style
+
+Before making or changing a model, picture, map, camera or light, read `docs/style.md`: approved pictures, sizes, colours, and the large map the game is heading for.
+
 ## Starting in a worktree
 
 Each worktree starts without `node_modules` and may branch from a stale base. Before changing code:
